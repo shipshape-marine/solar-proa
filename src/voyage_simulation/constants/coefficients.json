@@ -1,0 +1,43 @@
+{
+    "dataset": "orc_2026_mainsail_low_adapted",
+    "angle_unit": "degrees",
+    "source": {
+        "document": "ORC VPP Documentation 2026",
+        "section": "5.2.1",
+        "table": "5.2",
+        "page": 43,
+        "url": "https://orc.org/uploads/files/Rules-Regulations/2026/ORC-VPP-Documentation-2026.pdf",
+        "reference_area": "Adapted from ORC rated mainsail area"
+    },
+    "limitations": [
+        "Provisional coefficient proxy for RP2 tanja-inspired sails",
+        "Additional ORC drag contributions are omitted",
+        "Not representative of the true RP2 sails, actual data analysis will be needed",
+        "Zero horizontal lift is assumed at 180 degrees AWA; the published ORC value is -0.11207. This is done to match the value at 0 degrees.",
+        "Area for consideration: Since the sails and the masts are symmetric, should the table also be adapted to be symmetric"
+    ],
+    "lift": [
+        [0, 0.00000],
+        [7, 0.86207],
+        [9, 1.05172],
+        [12, 1.16379],
+        [28, 1.34698],
+        [60, 1.35345],
+        [90, 1.26724],
+        [120, 0.93103],
+        [150, 0.38793],
+        [180, 0.00000]
+    ],
+    "drag": [
+        [0, 0.04310],
+        [7, 0.02586],
+        [9, 0.02328],
+        [12, 0.02328],
+        [28, 0.03259],
+        [60, 0.11302],
+        [90, 0.38250],
+        [120, 0.96888],
+        [150, 1.31578],
+        [180, 1.34483]
+    ]
+}

@@ -1,11 +1,93 @@
 from dataclasses import dataclass
-from math import atan2, cos, hypot, pi, radians, sin, sqrt
+from math import atan2, cos, hypot, isfinite, pi, radians, sin, sqrt
 from typing import Optional
 
 
 CoefficientTable = list[tuple[float, float]]
 
 EARTH_RADIUS = 6371008.8    # In metres
+
+
+def validate_coefficient_table(
+    table: CoefficientTable,
+    *,
+    name: str,
+    require_nonnegative: bool = False,
+) -> None:
+    """Validate the angle and coefficient values in a sail table."""
+    # Each table needs at least two points for interpolation.
+    if not isinstance(table, (list, tuple)) or len(table) < 2:
+        raise ValueError(f"{name} must contain at least two rows")
+
+    previous_angle = None
+
+    for index, row in enumerate(table):
+        # Each row contains an absolute AWA in radians and a coefficient.
+        if not isinstance(row, (list, tuple)) or len(row) != 2:
+            raise ValueError(f"{name}[{index}] must contain angle and coefficient")
+
+        angle, coefficient = row
+
+        try:
+            finite = isfinite(angle) and isfinite(coefficient)
+        except (TypeError, ValueError, OverflowError):
+            finite = False
+
+        if not finite:
+            raise ValueError(f"{name}[{index}] must contain finite numbers")
+
+        if not 0.0 <= angle <= pi:
+            raise ValueError(f"{name} angles must be between 0 and pi radians")
+
+        # Duplicate or decreasing angles would make lookup ambiguous.
+        if previous_angle is not None and angle <= previous_angle:
+            raise ValueError(f"{name} angles must be strictly increasing")
+
+        # Negative lift coefficients are valid, including ORC's 180° value.
+        # Drag coefficients must be zero or positive.
+        if require_nonnegative and coefficient < 0.0:
+            raise ValueError(f"{name} coefficients must be nonnegative")
+
+        previous_angle = angle
+
+
+def interpolate_table(
+    table: CoefficientTable,
+    angle: float,
+    *,
+    name: str = "coefficient_table",
+    require_nonnegative: bool = False,
+) -> float:
+    """Return the coefficient at an absolute AWA in radians."""
+    # Recheck because the table lists can be changed after construction.
+    validate_coefficient_table(
+        table,
+        name=name,
+        require_nonnegative=require_nonnegative,
+    )
+
+    if not isfinite(angle):
+        raise ValueError("Apparent-wind angle must be finite")
+
+    if not table[0][0] <= angle <= table[-1][0]:
+        raise ValueError(f"Apparent-wind angle is outside {name} coverage")
+
+    for lower, upper in zip(table, table[1:]):
+        lower_angle, lower_coefficient = lower
+        upper_angle, upper_coefficient = upper
+
+        # no interpolation needed
+        if angle == lower_angle:
+            return lower_coefficient
+
+        if angle < upper_angle:
+            fraction = (angle - lower_angle) / (upper_angle - lower_angle)
+            difference = upper_coefficient - lower_coefficient
+            return lower_coefficient + fraction * difference
+
+    # final case: angle == final table angle
+    return table[-1][1]
+
 
 @dataclass(frozen=True)
 class NavInput:
@@ -14,8 +96,6 @@ class NavInput:
 
     Latitude and longitude are geographic coordinates in degrees,
     not ENU coordinates.
-
-
     """
 
     current_latitude: float
@@ -23,6 +103,32 @@ class NavInput:
     target_latitude: float
     target_longitude: float
     arrival_tolerance: float = 0.0
+
+    def __post_init__(self) -> None:
+        """Validate navigation inputs when the dataclass is constructed."""
+
+        coordinates = (
+            ("current_latitude", self.current_latitude, 90.0),
+            ("current_longitude", self.current_longitude, 180.0),
+            ("target_latitude", self.target_latitude, 90.0),
+            ("target_longitude", self.target_longitude, 180.0),
+        )
+
+        for name, value, limit in coordinates:
+            if not isfinite(value):
+                raise ValueError(f"{name} must be finite")
+
+            if not -limit <= value <= limit:
+                raise ValueError(
+                    f"{name} must be between {-limit} and {limit} degrees"
+                )
+
+        if not isfinite(self.arrival_tolerance):
+            raise ValueError("arrival_tolerance must be finite")
+
+        if self.arrival_tolerance < 0.0:
+            raise ValueError("arrival_tolerance cannot be negative")
+
 
     def distance_to_target(self) -> float:
         """Return the great-circle distance in metres. Uses the Haversine Formula."""
@@ -83,11 +189,9 @@ class EnvironmentInput:
     """
     Environmental velocities in the Earth ENU frame.
 
-    wind_to_east and wind_to_north describe air velocity relative
-    to the Earth.
+    wind_to_east and wind_to_north describe air velocity relative to the Earth.
 
-    current_to_east and current_to_north describe water velocity
-    relative to the Earth.
+    current_to_east and current_to_north describe water velocity relative to the Earth.
 
     Attributes:
         wind_to_east:
@@ -119,7 +223,32 @@ class EnvironmentInput:
 
     air_density: float
     water_density: float
-    water_kinematic_viscosity: float = None
+    water_kinematic_viscosity: float
+
+    def __post_init__(self) -> None:
+        """Validate environmental properties."""
+
+        velocity_components = (
+            ("wind_to_east", self.wind_to_east),
+            ("wind_to_north", self.wind_to_north),
+            ("current_to_east", self.current_to_east),
+            ("current_to_north", self.current_to_north),
+        )
+
+        for name, value in velocity_components:
+            if not isfinite(value):
+                raise ValueError(f"{name} must be finite")
+
+        material_properties = (
+            ("air_density", self.air_density),
+            ("water_density", self.water_density),
+            ("water_kinematic_viscosity", self.water_kinematic_viscosity),
+        )
+
+        for name, value in material_properties:
+            if value is None or not isfinite(value) or value <= 0.0:
+                raise ValueError(f"{name} must be finite and positive")
+
 
     def wind_speed(self) -> float:
         return hypot(self.wind_to_east, self.wind_to_north)
@@ -163,21 +292,56 @@ class SailInput:
     lift_table: CoefficientTable
     drag_table: CoefficientTable
 
+    def __post_init__(self) -> None:
+        """Validate sail dimensions, reefing, and coefficient tables."""
+
+        dimensions = (
+            ("sail_height", self.sail_height),
+            ("sail_width", self.sail_width),
+        )
+
+        for name, value in dimensions:
+            if not isfinite(value) or value <= 0.0:
+                raise ValueError(f"{name} must be finite and positive")
+
+        if not isfinite(self.reefing_percentage):
+            raise ValueError("reefing_percentage must be finite")
+
+        if not 0.0 <= self.reefing_percentage <= 100.0:
+            raise ValueError("reefing_percentage must be between 0 and 100")
+
+        validate_coefficient_table(
+            self.lift_table,
+            name="lift_table",
+        )
+        validate_coefficient_table(
+            self.drag_table,
+            name="drag_table",
+            require_nonnegative=True,
+        )
+
     def reefed_sail_height(self) -> float:
         return self.sail_height * (100.0 - self.reefing_percentage) / 100.0
 
     def sail_area(self) -> float:
         return self.reefed_sail_height() * self.sail_width
 
-    # def lift_coefficient(self, apparent_wind_angle: float) -> float:
-    #     """Look up lift using the absolute boat-relative apparent-wind angle."""
+    def lift_coefficient(self, apparent_wind_angle: float) -> float:
+        """Look up signed lift using the absolute apparent-wind angle."""
+        return interpolate_table(
+            self.lift_table, 
+            abs(apparent_wind_angle), 
+            name="lift_table"
+        )
 
-    #     return interpolate_table(self.lift_table, abs(apparent_wind_angle))
-
-    # def drag_coefficient(self, apparent_wind_angle: float) -> float:
-    #     """Look up drag using the absolute boat-relative apparent-wind angle."""
-
-    #     return interpolate_table(self.drag_table, abs(apparent_wind_angle))
+    def drag_coefficient(self, apparent_wind_angle: float) -> float:
+        """Look up drag using the absolute apparent-wind angle."""
+        return interpolate_table(
+            self.drag_table,
+            abs(apparent_wind_angle),
+            name="drag_table",
+            require_nonnegative=True
+        )
 
 
 @dataclass(frozen=True)
@@ -185,16 +349,22 @@ class BoatInput:
     """
     Fixed RP2 geometry for one voyage simulation segment.
 
-    All hull dimensions must correspond to the same equilibrium
+    All hull dimensions must correspond to the same upright flotation
     waterline and sailing load case at zero heel and zero pitch.
+
+    Draft excludes rudders and other appendages. An immersed hull needs
+    positive draft, submerged length and wetted area; a dry hull uses zero
+    for all three. At least one hull must be immersed.
+
+    Validation does not verify flotation or the geometry's load-case origin.
 
     Attributes:
         sails:
             Sail configurations used by the aerodynamic model.
 
         vaka_draft:
-            Maximum vertical distance from the equilibrium waterline
-            to the bottom of the vaka hull body, m.
+            Maximum vertical distance from the selected waterline to the
+            deepest point of the external vaka hull body, m.
 
         vaka_submerged_length:
             Fore-aft distance between the foremost and aftmost points
@@ -202,12 +372,11 @@ class BoatInput:
             forward axis, m. Used as the ITTC Reynolds-number length.
 
         vaka_wetted_surface_area:
-            External surface area of the vaka hull body below the
-            equilibrium waterline, m².
+            External surface area of the vaka hull body below the selected waterline, m².
 
         ama_draft:
-            Maximum vertical distance from the equilibrium waterline
-            to the bottom of the ama hull body, m.
+            Maximum vertical distance from the selected waterline to the
+            deepest point of the external ama hull body, m.
 
         ama_submerged_length:
             Fore-aft distance between the foremost and aftmost points
@@ -215,15 +384,15 @@ class BoatInput:
             forward axis, m. Used as the ITTC Reynolds-number length.
 
         ama_wetted_surface_area:
-            External surface area of the ama hull body below the
-            equilibrium waterline, m².
+            External surface area of the ama hull body below the selected waterline, m².
 
         load_case:
             Identifier for the loading condition used to calculate
             the waterline and submerged geometry.
 
     Raises:
-        ValueError: _description_
+        ValueError: If the load-case identifier is empty or invalid,
+            hull geometry is invalid or inconsistent, or both hulls are dry.
     """
 
 
@@ -238,3 +407,36 @@ class BoatInput:
     ama_wetted_surface_area: float
 
     load_case: str
+
+    def __post_init__(self) -> None:
+        """Validate hull geometry for a floating-vessel load case."""
+
+        if not isinstance(self.load_case, str) or not self.load_case.strip():
+            raise ValueError("load_case must be a nonempty string")
+
+        hulls = (
+            ("vaka", self.vaka_draft, self.vaka_submerged_length, self.vaka_wetted_surface_area,),
+            ("ama", self.ama_draft, self.ama_submerged_length, self.ama_wetted_surface_area,),
+        )
+
+        for hull_name, draft, length, area in hulls:
+            properties = (
+                ("draft", draft),
+                ("submerged_length", length),
+                ("wetted_surface_area", area),
+            )
+
+            for property_name, value in properties:
+                if not isfinite(value) or value < 0.0:
+                    name = f"{hull_name}_{property_name}"
+                    raise ValueError(f"{name} must be finite and nonnegative")
+
+            zero_values = (draft == 0.0, length == 0.0, area == 0.0)
+
+            if any(zero_values) and not all(zero_values):
+                raise ValueError(
+                    f"{hull_name} geometry must be all positive for an immersed hull or all zero for a dry hull"
+                )
+
+        if self.vaka_draft == 0.0 and self.ama_draft == 0.0:
+            raise ValueError("At least one hull must be immersed")

@@ -132,7 +132,46 @@ def calculate_target_velocities(
     )
 
 
-    
+def calculate_minimum_navigation_speed(
+    current: ENUVector,
+    target_COG: float,
+    speed_margin: float,
+) -> float:
+    """Return the minimum speed through water needed to follow the target direction.
+
+    The calculation finds the solution where the boat moves toward the
+    waypoint relative to the water. It accounts for:
+
+    - the speed needed to cancel cross-track current; and
+    - any additional speed needed to overcome an opposing current.
+
+    ``speed_margin`` keeps the result slightly above the boundary where
+    progress toward the waypoint would be zero.
+
+    This is only a navigation constraint. It does not establish that the
+    boat can physically achieve the speed.
+    """
+    for name, value in (
+        ("current.east", current.east),
+        ("current.north", current.north),
+        ("target_COG", target_COG),
+        ("speed_margin", speed_margin),
+    ):
+        if not isfinite(value):
+            raise ValueError(f"{name} must be finite")
+    if speed_margin <= 0.0:
+        raise ValueError("speed_margin must be positive")
+
+    cross_current = (
+        current.east * cos(target_COG)
+        - current.north * sin(target_COG)
+    )
+    along_current = (
+        current.east * sin(target_COG)
+        + current.north * cos(target_COG)
+    )
+
+    return hypot(cross_current, max(0.0, -along_current)) + speed_margin
 
 
 def calculate_velocity_state(

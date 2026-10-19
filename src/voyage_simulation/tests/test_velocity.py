@@ -3,6 +3,7 @@ import unittest
 
 from src.voyage_simulation.vector import ENUVector
 from src.voyage_simulation.velocity import (
+    calculate_minimum_navigation_speed,
     calculate_target_velocities,
     calculate_velocity_state,
 )
@@ -157,6 +158,80 @@ class TestTargetVelocities(unittest.TestCase):
                 target_COG=0.0,
                 boat_water_speed=0.0,
             )
+
+
+class TestMinimumNavigationSpeed(unittest.TestCase):
+    def test_known_bounds_and_resulting_ground_progress(self):
+        margin = 0.01  # Numerical margin in m/s, for these tests only.
+
+        # current, target COG, boundary before adding the margin
+        cases = [
+            (ENUVector(0.0, 0.0), 0.0, 0.0),        # No current.
+            (ENUVector(0.0, 2.0), 0.0, 0.0),        # Following current.
+            (ENUVector(1.0, 0.0), 0.0, 1.0),        # Cross-current.
+            (ENUVector(0.0, -2.0), 0.0, 2.0),       # Opposing current.
+            (ENUVector(1.0, -2.0), 0.0, sqrt(5.0)), # Both constraints.
+            (ENUVector(1.0, 2.0), 0.0, 1.0),        # Cross + following.
+            (ENUVector(-2.0, 1.0), pi / 2, sqrt(5.0)),
+        ]
+
+        for current, target_cog, boundary in cases:
+            with self.subTest(current=current, target_cog=target_cog):
+                speed = calculate_minimum_navigation_speed(
+                    current=current,
+                    target_COG=target_cog,
+                    speed_margin=margin,
+                )
+
+                self.assertAlmostEqual(
+                    speed, boundary + margin, places=12
+                )
+
+                _, ground, _ = calculate_target_velocities(
+                    current=current,
+                    target_COG=target_cog,
+                    boat_water_speed=speed,
+                )
+
+                cross_track = (
+                    ground.east * cos(target_cog)
+                    - ground.north * sin(target_cog)
+                )
+                along_track = (
+                    ground.east * sin(target_cog)
+                    + ground.north * cos(target_cog)
+                )
+
+                self.assertAlmostEqual(cross_track, 0.0, places=12)
+                self.assertGreater(along_track, 0.0)
+
+    def test_rejects_invalid_speed_margin(self):
+        for margin in (0.0, -0.01, float("nan"),
+                       float("inf"), -float("inf")):
+            with self.subTest(margin=margin):
+                with self.assertRaises(ValueError):
+                    calculate_minimum_navigation_speed(
+                        current=ENUVector(0.0, 0.0),
+                        target_COG=0.0,
+                        speed_margin=margin,
+                    )
+
+    def test_rejects_nonfinite_current_or_target(self):
+        for invalid in (float("nan"), float("inf"), -float("inf")):
+            cases = [
+                (ENUVector(invalid, 0.0), 0.0),
+                (ENUVector(0.0, invalid), 0.0),
+                (ENUVector(0.0, 0.0), invalid),
+            ]
+
+            for current, target_cog in cases:
+                with self.subTest(current=current, target_cog=target_cog):
+                    with self.assertRaises(ValueError):
+                        calculate_minimum_navigation_speed(
+                            current=current,
+                            target_COG=target_cog,
+                            speed_margin=0.01,
+                        )
 
 
 class TestVelocityState(unittest.TestCase):

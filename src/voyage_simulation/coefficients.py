@@ -1,18 +1,37 @@
-"""Load sail coefficient tables from JSON."""
+"""Load sail coefficient tables and their original-file provenance."""
 
 import json
+from dataclasses import dataclass
+from hashlib import sha256
 from math import radians
 from pathlib import Path
 
-from src.voyage_simulation.inputs import CoefficientTable, validate_coefficient_table
+from src.voyage_simulation.inputs import (
+    CoefficientProvenance,
+    CoefficientTable,
+    validate_coefficient_table,
+)
 
 
-def load_coefficient_tables(
-    path: str | Path,
-) -> tuple[CoefficientTable, CoefficientTable]:
-    """Read lift and drag rows, returning angles in radians."""
-    with Path(path).open(encoding="utf-8") as file:
-        content = file.read()
+@dataclass(frozen=True)
+class CoefficientDataset:
+    """Tables and their source record.
+
+    Frozen fields do not make the contained lists/dictionary immutable.
+    If coefficients are edited, their provenance must be updated before
+    reporting them as a derived dataset.
+    """
+
+    lift_table: CoefficientTable
+    drag_table: CoefficientTable
+    provenance: CoefficientProvenance
+
+
+def load_coefficient_dataset(path: str | Path) -> CoefficientDataset:
+    """Load tables and provenance from the same original file bytes."""
+    source_path = Path(path).resolve()
+    source_bytes = source_path.read_bytes()
+    content = source_bytes.decode("utf-8")
 
     if not content.strip():
         raise ValueError("coefficient json is empty")
@@ -64,4 +83,36 @@ def load_coefficient_tables(
         )
         tables.append(table)
 
-    return tables[0], tables[1]
+    dataset_name = data.get("dataset")
+    if dataset_name is not None and (not isinstance(dataset_name, str) or not dataset_name.strip()):
+        raise ValueError("dataset must be a nonempty string when supplied")
+
+    source = data.get("source", {})
+    if not isinstance(source, dict):
+        raise ValueError("source must be an object when supplied")
+
+    limitations = data.get("limitations", [])
+    if not isinstance(limitations, list) or any(not isinstance(note, str) for note in limitations):
+        raise ValueError("limitations must be a list of strings")
+
+    provenance = CoefficientProvenance(
+        dataset=dataset_name,
+        source_file=str(source_path),
+        source_sha256=sha256(source_bytes).hexdigest(),
+        source=source,
+        limitations=tuple(limitations),
+    )
+
+    return CoefficientDataset(
+        lift_table=tables[0],
+        drag_table=tables[1],
+        provenance=provenance,
+    )
+
+
+def load_coefficient_tables(
+    path: str | Path,
+) -> tuple[CoefficientTable, CoefficientTable]:
+    """Compatibility interface returning only lift and drag tables."""
+    dataset = load_coefficient_dataset(path)
+    return dataset.lift_table, dataset.drag_table

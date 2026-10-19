@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from math import atan2, cos, hypot, isfinite, pi, radians, sin, sqrt
 from typing import Optional
 
+from src.voyage_simulation.vector import ENUVector
+
 
 CoefficientTable = list[tuple[float, float]]
 
@@ -102,7 +104,7 @@ class NavInput:
     current_longitude: float
     target_latitude: float
     target_longitude: float
-    arrival_tolerance: float = 0.0
+    arrival_radius: float = 0.0 # determine if target has been reached
 
     def __post_init__(self) -> None:
         """Validate navigation inputs when the dataclass is constructed."""
@@ -123,11 +125,19 @@ class NavInput:
                     f"{name} must be between {-limit} and {limit} degrees"
                 )
 
-        if not isfinite(self.arrival_tolerance):
-            raise ValueError("arrival_tolerance must be finite")
+        if not isfinite(self.arrival_radius):
+            raise ValueError("arrival_radius must be finite")
 
-        if self.arrival_tolerance < 0.0:
-            raise ValueError("arrival_tolerance cannot be negative")
+        if self.arrival_radius < 0.0:
+            raise ValueError("arrival_radius cannot be negative")
+
+
+    def current_position(self) -> tuple[float, float]:
+        return self.current_latitude, self.current_longitude
+
+
+    def target_position(self) -> tuple[float, float]:
+        return self.target_latitude, self.target_longitude
 
 
     def distance_to_target(self) -> float:
@@ -181,7 +191,7 @@ class NavInput:
 
 
     def has_arrived(self) -> bool:
-        return self.distance_to_target() <= self.arrival_tolerance
+        return self.distance_to_target() <= self.arrival_radius
 
 
 @dataclass(frozen=True)
@@ -253,6 +263,13 @@ class EnvironmentInput:
     def wind_speed(self) -> float:
         return hypot(self.wind_to_east, self.wind_to_north)
 
+    def wind_vector(self) -> ENUVector:
+        """Return the Earth-relative air velocity in east/north axes, m/s."""
+        return ENUVector(
+            east=self.wind_to_east,
+            north=self.wind_to_north,
+        )
+
     def wind_direction_to(self) -> Optional[float]:
         """Return the Earth-frame direction toward which the air moves."""
 
@@ -274,6 +291,13 @@ class EnvironmentInput:
     def current_speed(self) -> float:
         return hypot(self.current_to_east, self.current_to_north)
 
+    def current_vector(self) -> ENUVector:
+        """Return the Earth-relative current velocity in east/north axes, m/s."""
+        return ENUVector(
+            east=self.current_to_east,
+            north=self.current_to_north,
+        )
+
     def current_direction_to(self) -> Optional[float]:
         """Return the Earth-frame direction toward which the current moves."""
 
@@ -284,6 +308,21 @@ class EnvironmentInput:
     
 
 @dataclass(frozen=True)
+class CoefficientProvenance:
+    """Origin and declared qualifications of a coefficient file.
+
+    The hash identifies the original file bytes, not subsequently edited
+    in-memory tables. The source dictionary remains mutable.
+    """
+
+    dataset: str | None
+    source_file: str
+    source_sha256: str
+    source: dict[str, object]
+    limitations: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class SailInput:
     sail_height: float
     sail_width: float
@@ -291,6 +330,7 @@ class SailInput:
 
     lift_table: CoefficientTable
     drag_table: CoefficientTable
+    coefficient_provenance: CoefficientProvenance | None = None
 
     def __post_init__(self) -> None:
         """Validate sail dimensions, reefing, and coefficient tables."""
@@ -345,98 +385,69 @@ class SailInput:
 
 
 @dataclass(frozen=True)
-class BoatInput:
-    """
-    Fixed RP2 geometry for one voyage simulation segment.
+class HullInput:
+    """Fixed immersed geometry of one hull for the selected load case.
 
-    All hull dimensions must correspond to the same upright flotation
-    waterline and sailing load case at zero heel and zero pitch.
-
-    Draft excludes rudders and other appendages. An immersed hull needs
-    positive draft, submerged length and wetted area; a dry hull uses zero
-    for all three. At least one hull must be immersed.
-
-    Validation does not verify flotation or the geometry's load-case origin.
+    Geometry must use the selected upright waterline, at zero heel and
+    pitch, excluding rudders and other appendages.
 
     Attributes:
-        sails:
-            Sail configurations used by the aerodynamic model.
+        draft: Maximum depth of the external hull below the waterline, m.
+        submerged_length: Fore-aft extent of the submerged hull along
+            the boat's forward axis, m; used as the ITTC reference length.
+        wetted_surface_area: External hull surface below the waterline,
+            m^2; excludes artificial waterline clipping caps.
 
-        vaka_draft:
-            Maximum vertical distance from the selected waterline to the
-            deepest point of the external vaka hull body, m.
-
-        vaka_submerged_length:
-            Fore-aft distance between the foremost and aftmost points
-            of the submerged vaka hull body, projected onto the boat's
-            forward axis, m. Used as the ITTC Reynolds-number length.
-
-        vaka_wetted_surface_area:
-            External surface area of the vaka hull body below the selected waterline, m².
-
-        ama_draft:
-            Maximum vertical distance from the selected waterline to the
-            deepest point of the external ama hull body, m.
-
-        ama_submerged_length:
-            Fore-aft distance between the foremost and aftmost points
-            of the submerged ama hull body, projected onto the boat's
-            forward axis, m. Used as the ITTC Reynolds-number length.
-
-        ama_wetted_surface_area:
-            External surface area of the ama hull body below the selected waterline, m².
-
-        load_case:
-            Identifier for the loading condition used to calculate
-            the waterline and submerged geometry.
-
-    Raises:
-        ValueError: If the load-case identifier is empty or invalid,
-            hull geometry is invalid or inconsistent, or both hulls are dry.
+    An immersed hull requires all three values to be positive; a dry
+    hull uses all zeros. Validation does not verify flotation or provenance.
+    Water properties and trial velocities are supplied separately.
     """
 
-
-    sails: tuple[SailInput, ...]
-
-    vaka_draft: float
-    vaka_submerged_length: float
-    vaka_wetted_surface_area: float
-
-    ama_draft: float
-    ama_submerged_length: float
-    ama_wetted_surface_area: float
-
-    load_case: str
+    draft: float
+    submerged_length: float
+    wetted_surface_area: float
 
     def __post_init__(self) -> None:
-        """Validate hull geometry for a floating-vessel load case."""
-
-        if not isinstance(self.load_case, str) or not self.load_case.strip():
-            raise ValueError("load_case must be a nonempty string")
-
-        hulls = (
-            ("vaka", self.vaka_draft, self.vaka_submerged_length, self.vaka_wetted_surface_area,),
-            ("ama", self.ama_draft, self.ama_submerged_length, self.ama_wetted_surface_area,),
+        """Validate finite, nonnegative, consistently immersed geometry."""
+        properties = (
+            ("draft", self.draft),
+            ("submerged_length", self.submerged_length),
+            ("wetted_surface_area", self.wetted_surface_area),
         )
 
-        for hull_name, draft, length, area in hulls:
-            properties = (
-                ("draft", draft),
-                ("submerged_length", length),
-                ("wetted_surface_area", area),
+        for name, value in properties:
+            if not isfinite(value) or value < 0.0:
+                raise ValueError(f"{name} must be finite and nonnegative")
+
+        zero_values = tuple(value == 0.0 for _, value in properties)
+
+        if any(zero_values) and not all(zero_values):
+            raise ValueError(
+                "Hull geometry must be all positive for an immersed hull "
+                "or all zero for a dry hull"
             )
 
-            for property_name, value in properties:
-                if not isfinite(value) or value < 0.0:
-                    name = f"{hull_name}_{property_name}"
-                    raise ValueError(f"{name} must be finite and nonnegative")
 
-            zero_values = (draft == 0.0, length == 0.0, area == 0.0)
+@dataclass(frozen=True)
+class BoatInput:
+    """Fixed sails and hull geometry for one voyage simulation segment.
 
-            if any(zero_values) and not all(zero_values):
-                raise ValueError(
-                    f"{hull_name} geometry must be all positive for an immersed hull or all zero for a dry hull"
-                )
+    vaka and ama are HullInput objects for the same upright waterline
+    and sailing load case. At least one hull must be immersed.
+    load_case identifies the loading condition used to derive the geometry.
 
-        if self.vaka_draft == 0.0 and self.ama_draft == 0.0:
+    Validation does not verify flotation or the geometry's load-case origin.
+    """
+
+    sails: tuple[SailInput, ...]
+    vaka: HullInput
+    ama: HullInput
+
+    def __post_init__(self) -> None:
+        """Validate the hull input values."""
+        for name, hull in (("vaka", self.vaka), ("ama", self.ama)):
+            if not isinstance(hull, HullInput):
+                raise ValueError(f"{name} must be a HullInput")
+
+        if self.vaka.draft == 0.0 and self.ama.draft == 0.0:
             raise ValueError("At least one hull must be immersed")

@@ -18,7 +18,7 @@ class TestNavInput(unittest.TestCase):
             "current_longitude": 0.0,
             "target_latitude": 1.0,
             "target_longitude": 0.0,
-            "arrival_tolerance": 0.0,
+            "arrival_radius": 0.0,
         }
         values.update(overrides)
         return NavInput(**values)
@@ -54,7 +54,7 @@ class TestNavInput(unittest.TestCase):
             "current_longitude",
             "target_latitude",
             "target_longitude",
-            "arrival_tolerance",
+            "arrival_radius",
         )
 
         for name in fields:
@@ -63,9 +63,9 @@ class TestNavInput(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, f"{name} must be finite"):
                         self.make_nav(**{name: value})
 
-    def test_negative_arrival_tolerance_is_rejected(self):
-        with self.assertRaisesRegex(ValueError, "arrival_tolerance cannot be negative"):
-            self.make_nav(arrival_tolerance=-1.0)
+    def test_negative_arrival_radius_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "arrival_radius cannot be negative"):
+            self.make_nav(arrival_radius=-1.0)
 
     def test_simple_distance_and_bearing_cases(self):
         # One degree along a meridian or the equator on the chosen sphere.
@@ -86,12 +86,12 @@ class TestNavInput(unittest.TestCase):
                 self.assertAlmostEqual(nav.distance_to_target(), expected_distance, places=6)
                 self.assertAlmostEqual(nav.target_COG(), expected_bearing, places=12)
 
-    def test_arrival_tolerance_is_inclusive(self):
+    def test_arrival_radius_is_inclusive(self):
         distance = self.make_nav().distance_to_target()
 
-        self.assertFalse(self.make_nav(arrival_tolerance=distance - 1.0).has_arrived())
-        self.assertTrue(self.make_nav(arrival_tolerance=distance).has_arrived())
-        self.assertTrue(self.make_nav(arrival_tolerance=distance + 1.0).has_arrived())
+        self.assertFalse(self.make_nav(arrival_radius=distance - 1.0).has_arrived())
+        self.assertTrue(self.make_nav(arrival_radius=distance).has_arrived())
+        self.assertTrue(self.make_nav(arrival_radius=distance + 1.0).has_arrived())
 
     def test_identical_positions_mean_arrived_with_undefined_bearing(self):
         nav = self.make_nav(target_latitude=0.0)

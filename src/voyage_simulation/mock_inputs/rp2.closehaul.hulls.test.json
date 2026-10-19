@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "sources": {
+    "design": "C:\\Users\\phert\\OneDrive - National University of Singapore\\FYP\\solar-proa\\artifact\\rp2.closehaul.design.FCStd",
+    "materials": "C:\\Users\\phert\\OneDrive - National University of Singapore\\FYP\\solar-proa\\constant\\material\\proa.json",
+    "hull_groups": "C:\\Users\\phert\\OneDrive - National University of Singapore\\FYP\\solar-proa\\constant\\hull_groups.json",
+    "shipshape_version": "0.10.0"
+  },
+  "units": {
+    "draft": "m",
+    "submerged_length": "m",
+    "wetted_surface_area": "m^2"
+  },
+  "flotation": {
+    "total_mass_kg": 2467.93,
+    "water_density_kg_m3": 1025.0,
+    "heel_deg": 0.0,
+    "pitch_deg": 0.0,
+    "z_offset_mm": -278.80859375,
+    "waterline_z_m": 0.27880859375,
+    "relative_force_tolerance": 0.01,
+    "relative_force_error": 0.009547829196149389
+  },
+  "hulls": {
+    "ama": {
+      "draft": 0.27880859385000084,
+      "submerged_length": 9.3000000001,
+      "wetted_surface_area": 6.867034158106379
+    },
+    "vaka": {
+      "draft": 0.2788085938500001,
+      "submerged_length": 9.000000000328408,
+      "wetted_surface_area": 10.839230459775639
+    }
+  }
+}

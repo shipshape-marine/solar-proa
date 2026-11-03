@@ -1,0 +1,32 @@
+{
+  "dataset": "synthetic-voyage-v1",
+  "synthetic": true,
+  "departure_time": "2026-10-21T08:00:00+08:00",
+  "maximum_segment_length": 500.0,
+  "arrival_radius": 5.0,
+  "waypoints": [
+    [0.0, 0.0],
+    [0.01, 0.0],
+    [0.02, 0.005]
+  ],
+  "conditions_by_leg": [
+    {
+      "wind_to_east": -5.0,
+      "wind_to_north": 0.0,
+      "current_to_east": 0.0,
+      "current_to_north": 0.2,
+      "air_density": 1.225,
+      "water_density": 1025.0,
+      "water_kinematic_viscosity": 0.000001
+    },
+    {
+      "wind_to_east": -6.0,
+      "wind_to_north": 0.5,
+      "current_to_east": 0.1,
+      "current_to_north": 0.15,
+      "air_density": 1.225,
+      "water_density": 1025.0,
+      "water_kinematic_viscosity": 0.000001
+    }
+  ]
+}

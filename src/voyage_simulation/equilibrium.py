@@ -11,9 +11,9 @@ from src.voyage_simulation.vector import BoatVector
 
 
 @dataclass(frozen=True)
-class ForceBalanceResult:
+class EquilibriumResult:
     speed_through_water: float
-    heading: float
+    heading_offset: float
     residual: BoatVector
     force_balance_satisfied: bool
     optimizer_success: bool
@@ -27,38 +27,43 @@ def solve_equilibrium(
     residual_function: Callable[[float, float], BoatVector],
     initial_guess: tuple[float, float],
     speed_bounds: tuple[float, float],
-    heading_bounds: tuple[float, float],
+    heading_offset_bounds: tuple[float, float],
     *,
     force_scale: float = 100.0,
     force_tolerance: float = 1.0,
     max_nfev: int = 200,
     diff_step: float | None = None,
-) -> ForceBalanceResult:
+) -> EquilibriumResult:
     """Solve the bounded steady horizontal force equilibrium.
 
-    State is ``(speed_through_water, heading)`` in m/s and radians.
+    State is ``(speed_through_water, heading_offset)`` in m/s and radians.
+    The offset is positive clockwise from candidate CTW.
     During solving, heading is not wrapped to 0 - 2pi so that the 
     optimizer can adjust it smoothly without treating equivalent headings 
     near 0 and 2pi as far apart.
+
+    The supplied `residual_function` callback handles navigation and converts the offset
+    into absolute heading before calculating forces.
     The callback returns net boat-frame ``(starboard_force, forward_force)`` in Newtons.
 
     The solver minimises the two force residuals within the supplied bounds.
     It reports numerical optimizer status separately from whether the final,
     unscaled forces satisfy ``force_tolerance``.
 
-    Bounds must define an evaluable model domain. Navigation feasibility and
-    physical-model validity are checked by the caller.
+    Force balance is checked independently of optimizer success.
+    The caller must supply evaluable bounds and separately check
+    navigation requirements and physical-model applicability.
 
     Args:
         residual_function:
-            Callable taking speed (m/s) and heading (rad), returning net
+            Callable taking speed (m/s) and heading offset from CTW (rad), returning net
             boat-frame (starboard, forward) forces in newtons.
         initial_guess:
-            Initial (speed, heading), in m/s and radians.
+            Initial (speed, heading offset), in m/s and radians.
         speed_bounds:
             Lower and upper speed bounds, m/s.
-        heading_bounds:
-            Lower and upper unwrapped heading bounds, radians.
+        heading_offset_bounds:
+            Lower and upper unwrapped heading offset bounds, radians.
         force_scale:
             Fixed positive scale (N) used to normalise residuals.
         force_tolerance:
@@ -69,11 +74,11 @@ def solve_equilibrium(
             Relative Jacobian perturbation; None selects SciPy's default.
 
     Returns:
-        ForceBalanceResult:
-            Candidate speed, unwrapped heading, force residuals in newtons,
+        EquilibriumResult:
+            Candidate STW, heading offset from CTW, force residuals in newtons,
             separate force-tolerance and optimizer-status results, and
             evaluation counts. Total residual calls include Jacobian probes
-            and the final check.
+            and the final check. The result does not contain absolute heading
     """
     if not isfinite(force_scale) or force_scale <= 0.0:
         raise ValueError("force_scale must be finite and positive")
@@ -105,8 +110,8 @@ def solve_equilibrium(
         scaled_residual,
         x0=initial_guess,
         bounds=(
-            (speed_bounds[0], heading_bounds[0]),
-            (speed_bounds[1], heading_bounds[1]),
+            (speed_bounds[0], heading_offset_bounds[0]),
+            (speed_bounds[1], heading_offset_bounds[1]),
         ),
         method="trf",
         loss="linear",
@@ -120,9 +125,9 @@ def solve_equilibrium(
     # improve further, not because the physical forces are sufficiently balanced.
     final_forces = physical_residual(optimized.x)
 
-    return ForceBalanceResult(
+    return EquilibriumResult(
         speed_through_water=float(optimized.x[0]),
-        heading=float(optimized.x[1]),
+        heading_offset=float(optimized.x[1]),
         residual=BoatVector(
             float(final_forces[0]),
             float(final_forces[1]),

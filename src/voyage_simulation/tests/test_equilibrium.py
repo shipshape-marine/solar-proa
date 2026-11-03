@@ -5,7 +5,6 @@ These tests require SciPy and target the public solve_equilibrium interface.
 """
 
 import unittest
-from math import pi
 
 import numpy as np
 
@@ -13,13 +12,13 @@ from src.voyage_simulation.equilibrium import solve_equilibrium
 from src.voyage_simulation.vector import BoatVector
 
 
-class TestForceBalanceSolver(unittest.TestCase):
+class TestEquilibriumSolver(unittest.TestCase):
     @staticmethod
-    def linear_forces(speed, heading):
-        # Known root: speed=2 m/s, heading=0.2 rad. Multipliers have
+    def linear_forces(speed, heading_offset):
+        # Known root: speed=2 m/s, heading offset=0.2 rad. Multipliers have
         # units N/rad and N/(m/s), respectively.
         return BoatVector(
-            100.0 * (heading - 0.2),
+            100.0 * (heading_offset - 0.2),
             200.0 * (speed - 2.0),
         )
 
@@ -29,7 +28,7 @@ class TestForceBalanceSolver(unittest.TestCase):
         *,
         initial_guess=(1.0, 0.0),
         speed_bounds=(0.1, 4.0),
-        heading_bounds=(-1.0, 1.0),
+        heading_offset_bounds=(-1.0, 1.0),
         **settings,
     ):
         settings.setdefault("force_tolerance", 1e-6)
@@ -42,7 +41,7 @@ class TestForceBalanceSolver(unittest.TestCase):
             ),
             initial_guess=initial_guess,
             speed_bounds=speed_bounds,
-            heading_bounds=heading_bounds,
+            heading_offset_bounds=heading_offset_bounds,
             **settings,
         )
 
@@ -52,13 +51,13 @@ class TestForceBalanceSolver(unittest.TestCase):
 
         self.assertTrue(result.force_balance_satisfied)
         self.assertAlmostEqual(result.speed_through_water, 2.0, places=6)
-        self.assertAlmostEqual(result.heading, 0.2, places=6)
+        self.assertAlmostEqual(result.heading_offset, 0.2, places=6)
         self.assertLessEqual(abs(result.residual.starboard), 1e-6)
         self.assertLessEqual(abs(result.residual.forward), 1e-6)
 
     def test_optimizer_success_does_not_prove_force_balance(self):
         """A flat nonzero minimum may stop successfully without force balance."""
-        def constant_forces(speed, heading):
+        def constant_forces(speed, heading_offset):
             return BoatVector(2.0, -3.0)
 
         result = self._solve(constant_forces)
@@ -77,9 +76,9 @@ class TestForceBalanceSolver(unittest.TestCase):
 
     def test_root_near_lower_bound(self):
         """Recover a root just inside the speed bound within the stated tolerance."""
-        def forces(speed, heading):
+        def forces(speed, heading_offset):
             return BoatVector(
-                100.0 * (heading - 0.2),
+                100.0 * (heading_offset - 0.2),
                 100.0 * (speed - 0.11),
             )
 
@@ -95,52 +94,54 @@ class TestForceBalanceSolver(unittest.TestCase):
         self.assertGreaterEqual(result.speed_through_water, 0.1)
 
     def test_different_starts_can_find_different_roots(self):
-        """Opposite starting headings can find the fixture's two distinct roots."""
-        def forces(speed, heading):
+        """Opposite starting offsets can find the fixture's two distinct roots."""
+        def forces(speed, heading_offset):
             return BoatVector(
-                100.0 * (heading**2 - 0.04),
+                100.0 * (heading_offset**2 - 0.04),
                 100.0 * (speed - 2.0),
             )
 
-        headings = []
+        heading_offsets = []
 
-        for initial_heading in (-0.3, 0.3):
-            with self.subTest(initial_heading=initial_heading):
+        for initial_heading_offset in (-0.3, 0.3):
+            with self.subTest(initial_heading_offset=initial_heading_offset):
                 result = self._solve(
                     forces,
-                    initial_guess=(1.0, initial_heading),
+                    initial_guess=(1.0, initial_heading_offset),
                 )
                 self.assertTrue(result.force_balance_satisfied)
                 self.assertAlmostEqual(result.speed_through_water, 2.0, places=5)
-                headings.append(result.heading)
+                heading_offsets.append(result.heading_offset)
 
-        self.assertEqual(len(headings), 2)
-        self.assertAlmostEqual(headings[0], -0.2, places=5)
-        self.assertAlmostEqual(headings[1], 0.2, places=5)
+        self.assertEqual(len(heading_offsets), 2)
+        self.assertAlmostEqual(heading_offsets[0], -0.2, places=5)
+        self.assertAlmostEqual(heading_offsets[1], 0.2, places=5)
 
-    def test_heading_remains_unwrapped(self):
-        """A root beyond 2*pi must retain its unwrapped heading during reporting."""
-        expected_heading = 2.0 * pi + 0.1
-
-        def forces(speed, heading):
+    def test_negative_heading_offset_is_preserved(self):
+        """Return a negative offset without converting it to a compass angle."""
+        def forces(speed, heading_offset):
             return BoatVector(
-                100.0 * (heading - expected_heading),
+                100.0 * (heading_offset + 0.2),
                 100.0 * (speed - 2.0),
             )
 
         result = self._solve(
             forces,
-            initial_guess=(1.0, 2.0 * pi - 0.1),
-            heading_bounds=(2.0 * pi - 0.3, 2.0 * pi + 0.3),
+            initial_guess=(1.0, 0.0),
+            heading_offset_bounds=(-0.5, 0.5),
         )
 
         self.assertTrue(result.force_balance_satisfied)
-        self.assertGreater(result.heading, 2.0 * pi)
-        self.assertAlmostEqual(result.heading, expected_heading, places=6)
+        self.assertAlmostEqual(
+            result.speed_through_water, 2.0, places=6
+        )
+        self.assertAlmostEqual(
+            result.heading_offset, -0.2, places=6
+        )
 
-    def test_rank_deficient_root_does_not_establish_unique_heading(self):
-        """Dependent force equations can determine speed but leave heading free."""
-        def forces(speed, heading):
+    def test_rank_deficient_root_does_not_establish_unique_offset(self):
+        """Dependent force equations can determine speed but leave the offset free."""
+        def forces(speed, heading_offset):
             return BoatVector(
                 100.0 * (speed - 2.0),
                 200.0 * (speed - 2.0),
@@ -150,13 +151,13 @@ class TestForceBalanceSolver(unittest.TestCase):
 
         self.assertTrue(result.force_balance_satisfied)
         self.assertAlmostEqual(result.speed_through_water, 2.0, places=5)
-        # Neither equation identifies heading, so no unique heading is asserted.
+        # Neither equation identifies the offset, so no unique offset is asserted.
 
     def test_halving_relative_difference_step_preserves_known_root(self):
         """Two relative Jacobian step sizes should recover the same nonlinear root."""
-        def forces(speed, heading):
+        def forces(speed, heading_offset):
             return BoatVector(
-                100.0 * (heading - 0.2),
+                100.0 * (heading_offset - 0.2),
                 100.0 * (speed**2 - 4.0),
             )
 
@@ -169,7 +170,7 @@ class TestForceBalanceSolver(unittest.TestCase):
                 )
                 self.assertTrue(result.force_balance_satisfied)
                 self.assertAlmostEqual(result.speed_through_water, 2.0, places=5)
-                self.assertAlmostEqual(result.heading, 0.2, places=5)
+                self.assertAlmostEqual(result.heading_offset, 0.2, places=5)
 
     def test_invalid_residual_outputs_are_rejected(self):
         """Reject nonfinite forces and residual vectors with the wrong length."""
@@ -180,11 +181,11 @@ class TestForceBalanceSolver(unittest.TestCase):
         ):
             with self.subTest(residual=invalid):
                 with self.assertRaisesRegex(ValueError, "two finite force components"):
-                    self._solve(lambda speed, heading: invalid)
+                    self._solve(lambda speed, heading_offset: invalid)
 
     def test_callback_errors_propagate(self):
         """A residual calculation failure must reach the caller unchanged."""
-        def forces(speed, heading):
+        def forces(speed, heading_offset):
             raise ValueError("fixture failure")
 
         with self.assertRaisesRegex(ValueError, "fixture failure"):
@@ -219,11 +220,11 @@ class TestForceBalanceSolver(unittest.TestCase):
             ("NaN evaluation budget", {"max_nfev": float("nan")}),
             ("infinite evaluation budget", {"max_nfev": float("inf")}),
             ("equal speed bounds", {"speed_bounds": (1.0, 1.0)}),
-            ("equal heading bounds", {"heading_bounds": (0.0, 0.0)}),
+            ("equal heading offset bounds", {"heading_offset_bounds": (0.0, 0.0)}),
             ("NaN lower speed bound", {"speed_bounds": (float("nan"), 4.0)}),
             ("NaN upper speed bound", {"speed_bounds": (0.1, float("nan"))}),
-            ("NaN lower heading bound", {"heading_bounds": (float("nan"), 1.0)}),
-            ("NaN upper heading bound", {"heading_bounds": (-1.0, float("nan"))}),
+            ("NaN lower heading offset bound", {"heading_offset_bounds": (float("nan"), 1.0)}),
+            ("NaN upper heading offset bound", {"heading_offset_bounds": (-1.0, float("nan"))}),
         )
 
         for name, settings in cases:
@@ -232,7 +233,7 @@ class TestForceBalanceSolver(unittest.TestCase):
                     self._solve(**settings)
 
         for value in (float("nan"), float("inf"), -float("inf")):
-            for index, name in enumerate(("speed", "heading")):
+            for index, name in enumerate(("speed", "heading_offset")):
                 with self.subTest(nonfinite_initial_component=name, value=value):
                     initial_guess = [1.0, 0.0]
                     initial_guess[index] = value
@@ -252,7 +253,7 @@ class TestForceBalanceSolver(unittest.TestCase):
         ):
             with self.subTest(forces=forces):
                 result = self._solve(
-                    lambda speed, heading: forces,
+                    lambda speed, heading_offset: forces,
                     force_tolerance=tolerance,
                 )
                 self.assertEqual(result.residual, forces)
@@ -272,7 +273,7 @@ class TestForceBalanceSolver(unittest.TestCase):
         ):
             with self.subTest(forces=forces):
                 result = self._solve(
-                    lambda speed, heading: forces,
+                    lambda speed, heading_offset: forces,
                     force_tolerance=tolerance,
                 )
                 self.assertEqual(result.residual, forces)
@@ -294,7 +295,7 @@ class TestForceBalanceSolver(unittest.TestCase):
             for forces, expected_acceptance in cases:
                 with self.subTest(force_scale=scale, forces=forces):
                     result = self._solve(
-                        lambda speed, heading: forces,
+                        lambda speed, heading_offset: forces,
                         force_scale=scale,
                         force_tolerance=tolerance,
                     )
@@ -327,7 +328,7 @@ class TestForceBalanceSolver(unittest.TestCase):
 
         self.assertTrue(result.force_balance_satisfied)
         self.assertAlmostEqual(result.speed_through_water, initial_guess[0], places=12)
-        self.assertAlmostEqual(result.heading, initial_guess[1], places=12)
+        self.assertAlmostEqual(result.heading_offset, initial_guess[1], places=12)
         self.assertEqual(result.residual, BoatVector(0.0, 0.0))
 
     def test_bound_start_reports_actual_candidate_and_honest_force_acceptance(self):
@@ -336,8 +337,8 @@ class TestForceBalanceSolver(unittest.TestCase):
             ("zero lower speed", (0.0, 0.0), (0.0, 4.0)),
             ("positive lower speed", (0.1, 0.0), (0.1, 4.0)),
             ("upper speed", (4.0, 0.0), (0.1, 4.0)),
-            ("lower heading", (1.0, -1.0), (0.1, 4.0)),
-            ("upper heading", (1.0, 1.0), (0.1, 4.0)),
+            ("lower heading offset", (1.0, -1.0), (0.1, 4.0)),
+            ("upper heading offset", (1.0, 1.0), (0.1, 4.0)),
         )
 
         for name, initial_guess, speed_bounds in cases:
@@ -349,11 +350,11 @@ class TestForceBalanceSolver(unittest.TestCase):
 
                 self.assertGreaterEqual(result.speed_through_water, speed_bounds[0])
                 self.assertLessEqual(result.speed_through_water, speed_bounds[1])
-                self.assertGreaterEqual(result.heading, -1.0)
-                self.assertLessEqual(result.heading, 1.0)
+                self.assertGreaterEqual(result.heading_offset, -1.0)
+                self.assertLessEqual(result.heading_offset, 1.0)
 
                 expected = self.linear_forces(
-                    result.speed_through_water, result.heading
+                    result.speed_through_water, result.heading_offset
                 )
                 self.assertAlmostEqual(result.residual.starboard, expected.starboard, places=9)
                 self.assertAlmostEqual(result.residual.forward, expected.forward, places=9)
@@ -374,13 +375,13 @@ class TestForceBalanceSolver(unittest.TestCase):
         self.assertEqual(np.linalg.matrix_rank(jacobian), 2)
         self.assertGreater(np.linalg.cond(jacobian), 1e8)
 
-        def forces(speed, heading):
+        def forces(speed, heading_offset):
             speed_difference = speed - 2.0
-            heading_difference = heading - 0.2
+            heading_offset_difference = heading_offset - 0.2
             return BoatVector(
-                100.0 * (speed_difference + heading_difference),
+                100.0 * (speed_difference + heading_offset_difference),
                 100.0 * (
-                    speed_difference + (1.0 + epsilon) * heading_difference
+                    speed_difference + (1.0 + epsilon) * heading_offset_difference
                 ),
             )
 
@@ -401,7 +402,7 @@ class TestForceBalanceSolver(unittest.TestCase):
                     force_tolerance=tolerance,
                 )
                 self.assertTrue(result.force_balance_satisfied)
-                expected = forces(result.speed_through_water, result.heading)
+                expected = forces(result.speed_through_water, result.heading_offset)
                 self.assertAlmostEqual(result.residual.starboard, expected.starboard, places=12)
                 self.assertAlmostEqual(result.residual.forward, expected.forward, places=12)
                 self.assertTrue(all(abs(force) <= tolerance for force in expected))

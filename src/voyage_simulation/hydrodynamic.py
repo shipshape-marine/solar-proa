@@ -1,8 +1,8 @@
 """Calculate provisional hydrodynamic forces"""
 
 from math import isfinite, log10, pi
-
-from src.voyage_simulation.inputs import HullInput
+from dataclasses import dataclass
+from src.voyage_simulation.inputs import EnvironmentInput, HullInput
 from src.voyage_simulation.vector import BoatVector
 
 
@@ -89,6 +89,32 @@ def calculate_total_hull_lateral_force(
     return vaka_force + ama_force, (vaka_force, ama_force)
 
 
+def _calculate_hull_reynolds_number(
+    forward_speed: float,
+    submerged_length: float,
+    water_kinematic_viscosity: float,
+) -> float:
+    """Calculate dimensionless Reynolds number from validated inputs.
+
+    Requires finite nonnegative speed (m/s) and length (m),
+    and finite positive kinematic viscosity (m²/s).
+    Input validation belongs to the caller.
+    """
+    if forward_speed == 0.0 or submerged_length == 0.0:
+        return 0.0
+
+    reynolds_number = (
+        forward_speed * submerged_length / water_kinematic_viscosity
+    )
+
+    if not isfinite(reynolds_number) or reynolds_number <= 0.0:
+        raise ValueError(
+            "Calculated Reynolds number must be finite and positive."
+        )
+
+    return reynolds_number
+
+
 def calculate_hull_skin_friction(
     boat_water_velocity: BoatVector,
     submerged_length: float,
@@ -147,12 +173,11 @@ def calculate_hull_skin_friction(
     if forward_speed == 0.0 or wetted_surface_area == 0.0:
         return 0.0
 
-    reynolds_number = (
-        forward_speed * submerged_length / water_kinematic_viscosity
+    reynolds_number = _calculate_hull_reynolds_number(
+        forward_speed=forward_speed,
+        submerged_length=submerged_length,
+        water_kinematic_viscosity=water_kinematic_viscosity,
     )
-
-    if not isfinite(reynolds_number) or reynolds_number <= 0.0:
-        raise ValueError("Calculated Reynolds number must be finite and positive")
 
     denominator = (log10(reynolds_number) - 2.0) ** 2
 
@@ -263,3 +288,60 @@ def calculate_total_hull_forces(
     )
 
     return total_force, (vaka_force, ama_force)
+
+
+@dataclass(frozen=True)
+class HullModelDiagnostics:
+    """Reynolds numbers and limitations—not a physical-validity verdict."""
+
+    vaka_reynolds_number: float | None
+    ama_reynolds_number: float | None
+    limitations: tuple[str, ...]
+
+
+def diagnose_hull_model(
+    boat_water_velocity: BoatVector,
+    vaka: HullInput,
+    ama: HullInput,
+    environment_input: EnvironmentInput,
+) -> HullModelDiagnostics:
+    """Report Reynolds numbers using the friction model's forward speed.
+
+    Velocity is boat-relative-to-water in m/s.
+    Geometry and fluid properties come from validated input records.
+    Reynolds numbers are dimensionless; None identifies a dry hull.
+
+    No low-Reynolds or small-leeway validity threshold is imposed.
+    """
+    forward_speed = boat_water_velocity.forward
+
+    if not isfinite(forward_speed) or forward_speed < 0.0:
+        raise ValueError("forward_speed must be finite and nonnegative.")
+
+    viscosity = environment_input.water_kinematic_viscosity
+
+    vaka_reynolds = None
+    if vaka.submerged_length > 0.0:
+        vaka_reynolds = _calculate_hull_reynolds_number(
+            forward_speed,
+            vaka.submerged_length,
+            viscosity,
+        )
+
+    ama_reynolds = None
+    if ama.submerged_length > 0.0:
+        ama_reynolds = _calculate_hull_reynolds_number(
+            forward_speed,
+            ama.submerged_length,
+            viscosity,
+        )
+
+    return HullModelDiagnostics(
+        vaka_reynolds_number=vaka_reynolds,
+        ama_reynolds_number=ama_reynolds,
+        limitations=(
+            "ITTC_LOW_RE_APPLICABILITY_UNRESOLVED",
+            "SMALL_LEEWAY_VALIDITY_RANGE_UNESTABLISHED",
+            "RP2_PREDICTIVE_ACCURACY_UNVALIDATED",
+        ),
+    )

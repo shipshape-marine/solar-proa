@@ -138,8 +138,11 @@ def build_polar(run_dir: str, min_sheeting_angle_deg: float) -> Dict[str, Any]:
     return {
         'source': 'openfoam',
         'description': (f"OpenFOAM simpleFoam k-omega SST sweep, {sweep['mesh']} mesh "
-                        f"(sail level {sweep['sail_level']}), single sail only, camber "
-                        f"{sweep['sail_camber_mm']} mm, sail_angle {sweep['sail_angle_deg']} deg, "
+                        f"(sail level {sweep['sail_level']}), single sail only, "
+                        + (f"CAD sail shape, camber radius {sweep['sail_camber_mm']} mm"
+                           if sweep.get('chord_camber_pct') is None
+                           else f"chord camber {sweep['chord_camber_pct']:g}%")
+                        + f", sail_angle {sweep['sail_angle_deg']} deg, "
                         f"from {sweep['parameters']}"),
         'min_sheeting_angle_deg': min_sheeting_angle_deg,
         'min_sheeting_angle_note': 'Closest the sail chord can be sheeted to the hull '

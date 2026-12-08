@@ -15,9 +15,12 @@ Layout written under the run directory:
 The domain is a box with a 'farfield' patch on all four sides
 (freestreamVelocity/freestreamPressure), so the wind direction is set by the
 initial/freestream velocity alone and one mesh serves every angle of attack.
-Ground (sea surface) and top are slip walls: uniform wind, no atmospheric
-gradient - the same assumption as ISO 12215-10's single wind speed. The sail
-is a zero-thickness baffle; RANS k-omega SST with wall functions.
+By default the ground (sea surface) and top are slip walls: uniform wind, no
+atmospheric gradient - the same assumption as ISO 12215-10's single wind
+speed. With a wind_profile (write_flow_case) the wind follows the log law of
+ISO 12215-10 Table 5 Note 5 instead, and the sea surface becomes a rough
+wall. The sail is a zero-thickness baffle; RANS k-omega SST with wall
+functions.
 """
 
 import json
@@ -30,6 +33,24 @@ from .geometry import sail_surface, write_ascii_stl
 AIR_DENSITY = 1.2         # kg/m3, ISO 12215-10 Table 5 Note 3
 AIR_VISCOSITY = 1.5e-5    # m2/s, kinematic
 REFERENCE_SPEED = 10.0    # m/s - coefficients are taken as Reynolds-independent
+
+# Wind gradient: log law u(z) ~ ln(z / z0), ISO 12215-10:2020 Table 5 Note 5,
+# which takes z0 = 0.0002 m for the sea. The constants below only set the
+# profile's turbulence (u*, k, omega); the speed ratio between two heights
+# depends on z0 alone. OpenFOAM's atmBoundaryLayer defaults.
+SEA_ROUGHNESS_M = 0.0002
+VON_KARMAN = 0.41
+ABL_CMU = 0.09
+
+
+def log_law_speed_ratio(z_m: float, z_ref_m: float, z0_m: float = SEA_ROUGHNESS_M) -> float:
+    """Wind speed at height z over the speed at z_ref (ISO 12215-10 Table 5 Note 5)."""
+    return math.log(z_m / z0_m) / math.log(z_ref_m / z0_m)
+
+
+def friction_velocity(speed_ms: float, z_ref_m: float, z0_m: float = SEA_ROUGHNESS_M) -> float:
+    """u* of the log profile through speed_ms at z_ref (OpenFOAM's atmBoundaryLayer form)."""
+    return VON_KARMAN * speed_ms / math.log((z_ref_m + z0_m) / z0_m)
 
 # Sail surface refinement level and iteration count per mesh preset. Base
 # cell size is fixed (BASE_CELL_M), so level 7 gives 2/2^7 = 16 mm cells.
@@ -104,13 +125,27 @@ def write_mesh_case(case_dir: str, surface: Dict[str, Any], sail_level: int,
 
 def write_multi_mesh_case(case_dir: str, surfaces: Dict[str, Dict[str, Any]], sail_level: int,
                           n_procs: int, dom: Dict[str, Any], wake_center: Tuple[float, float],
-                          wake_radius: float) -> None:
+                          wake_radius: float,
+                          solids: Optional[Dict[str, Dict[str, Any]]] = None,
+                          solid_level: Optional[int] = None,
+                          baffles: Optional[Dict[str, Dict[str, Any]]] = None,
+                          baffle_level: Optional[int] = None) -> None:
     """
     blockMesh + snappyHexMesh case for one or more sails. Each entry in
     surfaces becomes its own baffle, giving patches <name> and <name>_slave,
     so names should start with 'sail' to match the flow cases' "sail.*"
     boundary conditions.
+
+    solids are closed bodies (e.g. geometry.rig_spars) meshed as ordinary
+    walls at refinement solid_level (or the entry's own 'level'), one patch
+    per entry. Their names must
+    start with 'spar' or 'hull' to get the flow cases' wall conditions.
+    baffles are open surfaces other than the sails (e.g. a deck), meshed
+    as two-sided baffles like the sails but at baffle_level and without
+    counting toward the sail refinement box. Names as for solids.
     """
+    solids = solids or {}
+    baffles = baffles or {}
     chord = max(s['chord_m'] for s in surfaces.values())
     lo, hi = dom['min'], dom['max']
 
@@ -118,6 +153,9 @@ def write_multi_mesh_case(case_dir: str, surfaces: Dict[str, Dict[str, Any]], sa
     for name, surface in surfaces.items():
         write_ascii_stl(os.path.join(case_dir, 'constant', 'triSurface', f'{name}.stl'),
                         name, surface['triangles'])
+    for name, solid in {**solids, **baffles}.items():
+        write_ascii_stl(os.path.join(case_dir, 'constant', 'triSurface', f'{name}.stl'),
+                        name, solid['triangles'])
 
     verts = [(lo[0], lo[1], lo[2]), (hi[0], lo[1], lo[2]), (hi[0], hi[1], lo[2]), (lo[0], hi[1], lo[2]),
              (lo[0], lo[1], hi[2]), (hi[0], lo[1], hi[2]), (hi[0], hi[1], hi[2]), (lo[0], hi[1], hi[2])]
@@ -151,7 +189,7 @@ boundary
     inside = [0.37 * lo[0] + 0.011, 0.41 * lo[1] + 0.013, 0.53 * hi[2] + 0.017]
 
     geometry_entries = '\n'.join(
-        f"    {name}.stl {{ type triSurfaceMesh; name {name}; }}" for name in surfaces)
+        f"    {name}.stl {{ type triSurfaceMesh; name {name}; }}" for name in [*surfaces, *solids, *baffles])
     # Zero-thickness sail -> baffle patches <name> + <name>_slave
     refinement_entries = '\n'.join(f"""        {name}
         {{
@@ -160,6 +198,20 @@ boundary
             faceType    baffle;
             patchInfo   {{ type wall; }}
         }}""" for name in surfaces)
+    if solids:
+        refinement_entries += '\n' + '\n'.join(f"""        {name}
+        {{
+            level       ({solid.get('level', solid_level)} {solid.get('level', solid_level)});
+            patchInfo   {{ type wall; }}
+        }}""" for name, solid in solids.items())
+    if baffles:
+        refinement_entries += '\n' + '\n'.join(f"""        {name}
+        {{
+            level       ({baffle_level} {baffle_level});
+            faceZone    {name};
+            faceType    baffle;
+            patchInfo   {{ type wall; }}
+        }}""" for name in baffles)
 
     _foam_file(os.path.join(case_dir, 'system', 'snappyHexMeshDict'), 'dictionary', 'snappyHexMeshDict', f"""
 castellatedMesh true;
@@ -273,9 +325,10 @@ runApplication checkMesh -constant
 
 
 def _write_common_system(case_dir: str, n_procs: int, end_time: int,
-                         functions: str = '') -> None:
+                         functions: str = '', libs: str = '') -> None:
+    libs_line = f"libs            ({libs});\n" if libs else ''
     _foam_file(os.path.join(case_dir, 'system', 'controlDict'), 'dictionary', 'controlDict', f"""
-application     simpleFoam;
+{libs_line}application     simpleFoam;
 startFrom       latestTime;
 startTime       0;
 stopAt          endTime;
@@ -367,16 +420,36 @@ def write_aoa_case(case_dir: str, alpha_deg: float, n_procs: int, end_time: int)
 
 
 def write_flow_case(case_dir: str, flow_dir: List[float], n_procs: int, end_time: int,
-                    force_groups: Dict[str, Tuple[str, List[float]]]) -> None:
+                    force_groups: Dict[str, Tuple[str, List[float]]],
+                    wind_profile: Optional[Dict[str, float]] = None) -> None:
     """
     simpleFoam case with the wind blowing along flow_dir; mesh is copied in
     by Allrun. force_groups maps each forces function object's name (and so
     its postProcessing/<name>/ directory) to the patch regex it integrates
     over and its moment reference point CofR.
+
+    wind_profile ({'reference_height_m', 'roughness_m'}) replaces the uniform
+    wind with a log-law profile that blows REFERENCE_SPEED at the reference
+    height (atmBoundaryLayerInlet* on the farfield, which act as inletOutlet,
+    so one mesh still serves every wind direction). The sea surface becomes
+    a rough no-slip wall and the top carries the profile's shear stress,
+    which keeps the profile from decaying across the domain. The inflow
+    turbulence is the profile's own (k = u*^2 / sqrt(Cmu)), not the 1% of the
+    uniform wind.
     """
     u = [REFERENCE_SPEED * c for c in flow_dir]
-    k = 1.5 * (0.01 * REFERENCE_SPEED)**2       # 1% turbulence intensity
-    omega = k / (10 * AIR_VISCOSITY)             # eddy viscosity ratio 10
+    # The domain always starts from the uniform wind's quiet turbulence. Starting
+    # it from the log law's (eddy viscosity ~1 m2/s in every cell, the fine
+    # ones at the sails included) blew the boat cases up within a few
+    # iterations; the farfield brings the profile's turbulence in as it solves.
+    k_start = 1.5 * (0.01 * REFERENCE_SPEED)**2     # 1% turbulence intensity
+    omega_start = k_start / (10 * AIR_VISCOSITY)    # eddy viscosity ratio 10
+    k, omega = k_start, omega_start
+    if wind_profile:
+        z_ref, z0 = wind_profile['reference_height_m'], wind_profile['roughness_m']
+        u_star = friction_velocity(REFERENCE_SPEED, z_ref, z0)
+        k = u_star**2 / math.sqrt(ABL_CMU)
+        omega = u_star / (VON_KARMAN * math.sqrt(ABL_CMU) * (z_ref + z0))
 
     forces = '\n'.join(f"""    {name}
     {{
@@ -390,7 +463,8 @@ def write_flow_case(case_dir: str, flow_dir: List[float], n_procs: int, end_time
         CofR            {_vec(cofr)};
         log             false;
     }}""" for name, (patches, cofr) in force_groups.items())
-    _write_common_system(case_dir, n_procs, end_time, functions=forces)
+    _write_common_system(case_dir, n_procs, end_time, functions=forces,
+                         libs='atmosphericModels' if wind_profile else '')
 
     _foam_file(os.path.join(case_dir, 'constant', 'transportProperties'), 'dictionary',
                'transportProperties', f"""
@@ -408,15 +482,46 @@ RAS
 }
 """)
 
+    if wind_profile:
+        # Shared by the farfield's U, k and omega; z is measured from the
+        # lowest farfield face, which is the sea surface (z = 0)
+        abl = (f"flowDir {_vec(flow_dir)}; zDir (0 0 1); Uref {REFERENCE_SPEED}; "
+               f"Zref {z_ref:.6g}; z0 uniform {z0:.6g}; d uniform 0; "
+               f"kappa {VON_KARMAN}; Cmu {ABL_CMU};")
+        bc = {
+            'U': (f"type atmBoundaryLayerInletVelocity; {abl} value uniform {_vec(u)};",
+                  "type noSlip;",
+                  f"type fixedShearStress; tau {_vec([u_star**2 * c for c in flow_dir])}; "
+                  f"value uniform {_vec(u)};"),
+            'k': (f"type atmBoundaryLayerInletK; {abl} value uniform {k:.6g};",
+                  f"type kqRWallFunction; value uniform {k:.6g};", "type zeroGradient;"),
+            'omega': (f"type atmBoundaryLayerInletOmega; {abl} value uniform {omega:.6g};",
+                      f"type omegaWallFunction; value uniform {omega:.6g};", "type zeroGradient;"),
+            'nut': ("type calculated; value uniform 0;",
+                    f"type atmNutkWallFunction; z0 uniform {z0:.6g}; value uniform 0;",
+                    "type calculated; value uniform 0;"),
+        }
+    else:
+        bc = {
+            'U': (f"type freestreamVelocity; freestreamValue uniform {_vec(u)};",
+                  "type slip;", "type slip;"),
+            'k': (f"type inletOutlet; inletValue uniform {k:.6g}; value uniform {k:.6g};",
+                  "type zeroGradient;", "type zeroGradient;"),
+            'omega': (f"type inletOutlet; inletValue uniform {omega:.6g}; value uniform {omega:.6g};",
+                      "type zeroGradient;", "type zeroGradient;"),
+            'nut': ("type calculated; value uniform 0;", "type calculated; value uniform 0;",
+                    "type calculated; value uniform 0;"),
+        }
+
     _foam_file(os.path.join(case_dir, '0', 'U'), 'volVectorField', 'U', f"""
 dimensions      [0 1 -1 0 0 0 0];
 internalField   uniform {_vec(u)};
 boundaryField
 {{
-    farfield    {{ type freestreamVelocity; freestreamValue uniform {_vec(u)}; }}
-    ground      {{ type slip; }}
-    top         {{ type slip; }}
-    "sail.*"    {{ type noSlip; }}
+    farfield    {{ {bc['U'][0]} }}
+    ground      {{ {bc['U'][1]} }}
+    top         {{ {bc['U'][2]} }}
+    "(sail|spar|hull).*" {{ type noSlip; }}
 }}
 """)
     _foam_file(os.path.join(case_dir, '0', 'p'), 'volScalarField', 'p', """
@@ -427,41 +532,46 @@ boundaryField
     farfield    { type freestreamPressure; freestreamValue uniform 0; }
     ground      { type zeroGradient; }
     top         { type zeroGradient; }
-    "sail.*"    { type zeroGradient; }
+    "(sail|spar|hull).*" { type zeroGradient; }
 }
 """)
-    for name, value, wall in (('k', k, 'kqRWallFunction'), ('omega', omega, 'omegaWallFunction')):
+    for name, value, wall in (('k', k_start, 'kqRWallFunction'),
+                              ('omega', omega_start, 'omegaWallFunction')):
         dims = '[0 2 -2 0 0 0 0]' if name == 'k' else '[0 0 -1 0 0 0 0]'
         _foam_file(os.path.join(case_dir, '0', name), 'volScalarField', name, f"""
 dimensions      {dims};
 internalField   uniform {value:.6g};
 boundaryField
 {{
-    farfield    {{ type inletOutlet; inletValue uniform {value:.6g}; value uniform {value:.6g}; }}
-    ground      {{ type zeroGradient; }}
-    top         {{ type zeroGradient; }}
-    "sail.*"    {{ type {wall}; value uniform {value:.6g}; }}
+    farfield    {{ {bc[name][0]} }}
+    ground      {{ {bc[name][1]} }}
+    top         {{ {bc[name][2]} }}
+    "(sail|spar|hull).*" {{ type {wall}; value uniform {value:.6g}; }}
 }}
 """)
-    _foam_file(os.path.join(case_dir, '0', 'nut'), 'volScalarField', 'nut', """
+    _foam_file(os.path.join(case_dir, '0', 'nut'), 'volScalarField', 'nut', f"""
 dimensions      [0 2 -1 0 0 0 0];
 internalField   uniform 0;
 boundaryField
-{
-    farfield    { type calculated; value uniform 0; }
-    ground      { type calculated; value uniform 0; }
-    top         { type calculated; value uniform 0; }
-    "sail.*"    { type nutkWallFunction; value uniform 0; }
-}
+{{
+    farfield    {{ {bc['nut'][0]} }}
+    ground      {{ {bc['nut'][1]} }}
+    top         {{ {bc['nut'][2]} }}
+    "(sail|spar|hull).*" {{ type nutkWallFunction; value uniform 0; }}
+}}
 """)
 
-    _script(os.path.join(case_dir, 'Allrun'), """#!/bin/sh
-cd "${0%/*}" || exit
-. ${WM_PROJECT_DIR:?}/bin/tools/RunFunctions
+    # The log-law ground conditions are wall functions, which need a wall
+    # patch; the shared base mesh writes the sea as a plain patch (slip).
+    ground_to_wall = ("sed -i '/^ *ground$/,/}/ s/type  *patch;/type            wall;/' "
+                      "constant/polyMesh/boundary\n") if wind_profile else ''
+    _script(os.path.join(case_dir, 'Allrun'), f"""#!/bin/sh
+cd "${{0%/*}}" || exit
+. ${{WM_PROJECT_DIR:?}}/bin/tools/RunFunctions
 
 rm -rf constant/polyMesh
 cp -r ../mesh/constant/polyMesh constant/
-runApplication decomposePar -force
+{ground_to_wall}runApplication decomposePar -force
 runParallel simpleFoam
 """)
 

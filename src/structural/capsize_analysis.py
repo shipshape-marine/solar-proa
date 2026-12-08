@@ -141,7 +141,8 @@ def heeling_axis_level_mm(params: Dict[str, Any]) -> float:
     Mast partner is roughly at deck level (matches
     mast_analysis.calculate_mast_geometry's fallback); for simplicity the
     waterline/heeling axis is assumed about 500mm below the partner. Also
-    used by src/sail_cfd as the sea-surface height under the sail.
+    src/sail_cfd's default sea-surface height under the sail
+    (geometry.cfd_waterline_mm; pair-setup --buoyancy overrides it there).
     """
     mast_partner_level_mm = params.get('aka_base_level', 1406)
     return mast_partner_level_mm - 500

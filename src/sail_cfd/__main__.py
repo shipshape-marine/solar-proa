@@ -27,8 +27,16 @@ DEFAULT_REEFS = [0, 25, 50, 75]
 DEFAULT_ALPHAS = [0, 5, 10, 15, 20, 25, 30, 35, 45, 60, 75, 90]
 DEFAULT_TRIM_AWA = 45.0
 DEFAULT_TRIM_ROTATIONS = [10, 15, 20, 25, 30, 35, 40, 45]
-DEFAULT_TRIM_CHORD_CAMBER = 10.0
 DEFAULT_PAIR_AFT_ROTATIONS = [5, 10, 15, 20, 25, 30, 35]
+
+
+def add_camber_args(parser: argparse.ArgumentParser, what: str) -> None:
+    """--chord-camber: opt out of the CAD (Tanja cylinder) sail shape, the default."""
+    parser.add_argument('--chord-camber', type=float,
+                        help=f'Replace the CAD sail shape of {what} (the Tanja rig '
+                             'sail_camber_* cylinder, curved yard to boom) with an idealised '
+                             'sail of this chordwise camber, %% of chord at mid-height, deepest '
+                             'at mid-chord (default: CAD shape)')
 
 
 def main():
@@ -44,6 +52,7 @@ def main():
                        help=f'Reefing percentages to simulate (default: {DEFAULT_REEFS})')
     setup.add_argument('--alpha', type=float, nargs='+', default=DEFAULT_ALPHAS,
                        help=f'Angles of attack, must span 0-90 (default: {DEFAULT_ALPHAS})')
+    add_camber_args(setup, 'the sail')
     setup.add_argument('--mesh', choices=list(MESH_PRESETS), default='medium',
                        help='Mesh refinement preset (default: medium)')
     setup.add_argument('--procs', type=int, default=12,
@@ -70,10 +79,7 @@ def main():
     trim_setup.add_argument('--sail-angle', type=float, default=0.0,
                             help='Sail tilt about the yard spar, deg (default: 0 = yard and boom '
                                  'horizontal)')
-    trim_setup.add_argument('--chord-camber', type=float, default=DEFAULT_TRIM_CHORD_CAMBER,
-                            help='Chordwise camber, %% of chord at mid-height - replaces the CAD '
-                                 'sail shape, whose sail_camber_* curve runs yard to boom only '
-                                 f'(default: {DEFAULT_TRIM_CHORD_CAMBER:g})')
+    add_camber_args(trim_setup, 'the sail')
     trim_setup.add_argument('--mesh', choices=list(MESH_PRESETS), default='coarse',
                             help='Mesh refinement preset (default: coarse)')
     trim_setup.add_argument('--procs', type=int, default=12,
@@ -104,13 +110,23 @@ def main():
                                  f'(default: {DEFAULT_PAIR_AFT_ROTATIONS})')
     pair_setup.add_argument('--sail-angle', type=float, default=0.0,
                             help='Sail tilt about the yard spar, both sails, deg (default: 0)')
-    pair_setup.add_argument('--chord-camber', type=float, default=DEFAULT_TRIM_CHORD_CAMBER,
-                            help=f'Chordwise camber of both sails, %% of chord '
-                                 f'(default: {DEFAULT_TRIM_CHORD_CAMBER:g})')
+    add_camber_args(pair_setup, 'both sails')
     pair_setup.add_argument('--mesh', choices=list(MESH_PRESETS), default='coarse',
                             help='Mesh refinement preset (default: coarse)')
     pair_setup.add_argument('--procs', type=int, default=12,
                             help='MPI processes per case (default: 12)')
+    pair_setup.add_argument('--spars', action='store_true',
+                            help="Add each rig's mast, yard and boom to the flow")
+    pair_setup.add_argument('--hull', metavar='DIR',
+                            help='Add the hull and deck exported by hull_export.py to this directory')
+    pair_setup.add_argument('--buoyancy', metavar='JSON',
+                            help="Stand the boat on this shipshape buoyancy equilibrium's waterline "
+                                 "(<config>.buoyancy.json) instead of the heeling-axis estimate")
+    pair_setup.add_argument('--no-fore-alone', action='store_true',
+                            help='Leave out the foresail-alone baseline config')
+    pair_setup.add_argument('--wind-gradient', action='store_true',
+                            help='Log-law wind (ISO 12215-10 Table 5 Note 5, sea z0 0.0002 m) '
+                                 "instead of uniform, referenced at the sails' centre of area")
 
     pair_extend = sub.add_parser('pair-extend', help='Add aft rotations to a pair sweep')
     pair_extend.add_argument('--run-dir', required=True, help='Pair sweep directory (contains sweep.json)')
@@ -135,9 +151,16 @@ def main():
             params = json.load(f)
         sweep = generate_pair_sweep(
             args.run_dir, params, args.parameters, args.awa, args.fore_rotation, args.aft_rotation,
-            sail_angle_deg=args.sail_angle, chord_camber_pct=args.chord_camber,
-            mesh=args.mesh, n_procs=args.procs)
+            sail_angle_deg=args.sail_angle,
+            chord_camber_pct=args.chord_camber,
+            mesh=args.mesh, n_procs=args.procs, fore_alone=not args.no_fore_alone,
+            spars=args.spars, hull_dir=args.hull, buoyancy_path=args.buoyancy,
+            wind_gradient=args.wind_gradient)
         print(f"Wrote {len(sweep['configs'])} configs (mesh + case each) to {args.run_dir}:")
+        wp = sweep['wind_profile']
+        if wp:
+            print(f"  log-law wind, {sweep['reference_speed_ms']:g} m/s at the sails' centre of area "
+                  f"{wp['reference_height_m']:.2f} m above the sea ({wp['speed_ratio_10m']:.3f}x at 10 m)")
         for c in sweep['configs']:
             gap = '' if c['min_gap_m'] is None else f"  (sails {c['min_gap_m']} m apart)"
             print(f"  {c['name']}{gap}")
@@ -162,8 +185,12 @@ def main():
               + ('CAD sail shape' if report['chord_camber_pct'] is None
                  else f"chord camber {report['chord_camber_pct']:g}%")
               + f", {report['mesh']} mesh")
+        wp = report.get('wind_profile')
+        print(f"Wind: log law, coefficients over the wind at the sails' centre of area "
+              f"({wp['reference_height_m']:.2f} m)" if wp else 'Wind: uniform')
         alone = report['fore_alone']
-        print(f"Foresail alone: C_drive {alone['c_drive']:.4f}, C_heel {alone['c_heel']:.4f}")
+        if alone:
+            print(f"Foresail alone: C_drive {alone['c_drive']:.4f}, C_heel {alone['c_heel']:.4f}")
         print(f"{'fore rot':>8} {'aft rot':>7} {'gap m':>6} {'fore drv':>8} {'aft drv':>8} "
               f"{'TOTAL drv':>9} {'fore heel':>9} {'aft heel':>8} {'TOTAL heel':>10}")
         for r in report['rows']:
@@ -171,6 +198,16 @@ def main():
                   f"{r['fore']['c_drive']:8.4f} {r['aft']['c_drive']:8.4f} {r['c_drive_total']:9.4f} "
                   f"{r['fore']['c_heel']:9.4f} {r['aft']['c_heel']:8.4f} {r['c_heel_total']:10.4f}")
         best = report['best']
+        parts = [p for p in ('spars', 'hull') if report[p]]
+        if parts:
+            print(f"Structure ({', '.join(parts)}), over the combined sail area like the totals:")
+            for r in report['rows']:
+                drive = r['c_drive_total'] + sum(r[p]['c_drive'] for p in parts)
+                heel = r['c_heel_total'] + sum(r[p]['c_heel'] for p in parts)
+                each = ', '.join(f"{p} drive {r[p]['c_drive']:+.4f} heel {r[p]['c_heel']:+.4f}"
+                                 for p in parts)
+                print(f"{r['fore_rotation_deg']:8g} {r['aft_rotation_deg']:7g}  {each}  ->  "
+                      f"whole boat: drive {drive:.4f}, heel {heel:.4f}")
         if best:
             line = (f"Best total drive: fore {best['fore_rotation_deg']:g} / aft "
                     f"{best['aft_rotation_deg']:g} deg (C_drive total {best['c_drive_total']:.4f})")
@@ -226,7 +263,7 @@ def main():
             args.run_dir, params, args.parameters, args.reef, args.alpha,
             sail_camber_mm=params[f'sail_camber_{args.rig}'],
             sail_angle_deg=params[f'sail_angle_{args.rig}'],
-            mesh=args.mesh, n_procs=args.procs)
+            mesh=args.mesh, n_procs=args.procs, chord_camber_pct=args.chord_camber)
         n_cases = sum(len(r['cases']) for r in sweep['reefs'])
         print(f"Wrote {len(sweep['reefs'])} meshes and {n_cases} cases to {args.run_dir}")
         print(f"Run {args.run_dir}/Allrun inside OpenFOAM v2412, then postprocess.")

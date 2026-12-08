@@ -101,14 +101,19 @@ def calculate_sail_levels(params: Dict[str, Any],
     from the yard pivot (yard spar + half its thickness), which stays fixed,
     and the boom sits effective_sail_height below it - so reefing shortens
     the sail from the bottom by raising the boom, and the CE climbs toward
-    the pivot rather than sinking toward the partner. CE is taken at 40% of
-    the (reefed) sail height above the boom, at mid-chord.
+    the pivot rather than sinking toward the partner. CE is taken at the
+    centroid of the (reefed) sail, the height ISO 12217-2:2022 G.1.3 uses for
+    each sail: halfway between yard and boom, at mid-chord. The two-sail CFD
+    agrees to within 0.1 m at sail angles 0 to -45 (src/sail_cfd).
 
     The sail is then rotated in its own plane by sail_angle about the yard
     pivot (rotating.py turns it about the yard-spar axis, which is normal to
     the sail). Area is unchanged, but every point below the pivot rises: the
-    CE sits 0.6 * effective_sail_height * cos(sail_angle) below the pivot,
+    CE sits 0.5 * effective_sail_height * cos(sail_angle) below the pivot,
     and boom_level is the boom's mid-chord height on the same rule.
+
+    Unlike G.1.3, ce_level_mm is an absolute height: the capsize check
+    measures it from the waterline, not the underwater profile centre.
 
     Args:
         params: Design parameters (needs yard_spar_height,
@@ -131,7 +136,7 @@ def calculate_sail_levels(params: Dict[str, Any],
     return {
         'pivot_level_mm': pivot_level,
         'boom_level_mm': pivot_level - effective_sail_height * cos_angle,
-        'ce_level_mm': pivot_level - effective_sail_height * 0.60 * cos_angle,
+        'ce_level_mm': pivot_level - effective_sail_height * 0.50 * cos_angle,
         'effective_sail_height_mm': effective_sail_height,
         'sail_angle_deg': sail_angle_deg,
     }

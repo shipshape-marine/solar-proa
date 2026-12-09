@@ -427,6 +427,8 @@ def build_pair_report(run_dir: str) -> Dict[str, Any]:
         'spars': bool(sweep.get('spars')),
         'hull': bool(sweep.get('hull')),
         'wind_profile': sweep.get('wind_profile'),
+        # CAD height of the sea surface; every centre_of_pressure_height_m is above it
+        'waterline_mm': sweep.get('waterline_mm'),
         'mesh': sweep['mesh'],
         'parameters': sweep['parameters'],
         'run_dir': run_dir,

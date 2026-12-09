@@ -143,7 +143,8 @@ def calculate_sail_levels(params: Dict[str, Any],
 
 
 def calculate_mast_geometry(params: Dict[str, Any],
-                             reefing_percentage: float = 0.0) -> Dict[str, float]:
+                             reefing_percentage: float = 0.0,
+                             ce_level_mm: Optional[float] = None) -> Dict[str, float]:
     """
     Calculate mast support positions and sail center of effort.
 
@@ -152,6 +153,8 @@ def calculate_mast_geometry(params: Dict[str, Any],
         reefing_percentage: Sail reduction (0-100). Reefing raises the boom
             toward the fixed yard pivot, reducing sail_height only - see
             calculate_sail_levels.
+        ce_level_mm: Absolute CE height in place of the sail centroid, e.g.
+            a CFD centre of pressure (cfd_loads). None keeps the centroid.
 
     Returns:
         Dictionary with geometry values in mm
@@ -177,7 +180,9 @@ def calculate_mast_geometry(params: Dict[str, Any],
     sail_area_m2 = (effective_sail_height * sail_width) / 1e6
 
     # Center of effort, measured from the partner (the cantilever root)
-    ce_above_partner = sail_levels['ce_level_mm'] - mast_partner_level
+    if ce_level_mm is None:
+        ce_level_mm = sail_levels['ce_level_mm']
+    ce_above_partner = ce_level_mm - mast_partner_level
 
     # Height from step to center of effort
     step_to_ce = step_to_partner + ce_above_partner
@@ -192,7 +197,7 @@ def calculate_mast_geometry(params: Dict[str, Any],
         'ce_above_partner_mm': ce_above_partner,
         'step_to_ce_mm': step_to_ce,
         'boom_level_mm': sail_levels['boom_level_mm'],
-        'ce_level_mm': sail_levels['ce_level_mm'],
+        'ce_level_mm': ce_level_mm,
         'sail_height_mm': sail_height,
         'sail_width_mm': sail_width,
         'reefing_percentage': reefing_percentage,
@@ -383,7 +388,8 @@ def validate_mast(params: Dict[str, Any],
                   wind_speed_knots: float = 25.0,
                   min_safety_factor: float = 2.0,
                   reefing_percentage: float = 0.0,
-                  force_coefficient: float = ISO_SIDE_FORCE_COEFFICIENT) -> Dict[str, Any]:
+                  force_coefficient: float = ISO_SIDE_FORCE_COEFFICIENT,
+                  ce_level_mm: Optional[float] = None) -> Dict[str, Any]:
     """
     Validate mast structural integrity under wind loading.
     Validation is in line with ISO 12215-10 Clause 5.3, any relevant enginnering method can be used to estimate stress evaluation
@@ -399,6 +405,8 @@ def validate_mast(params: Dict[str, Any],
             mast is an unstayed round tube, so it's the TOTAL aerodynamic
             force (lift and drag combined) that bends it, whichever way it
             points - see calculate_wind_force.
+        ce_level_mm: Absolute height the force acts at, in place of the sail
+            centroid (calculate_mast_geometry). None keeps the centroid.
 
     Returns:
         Validation results
@@ -409,7 +417,7 @@ def validate_mast(params: Dict[str, Any],
     section_props = calculate_pipe_section_properties(mast_diameter, mast_thickness)
 
     # Geometry
-    geometry = calculate_mast_geometry(params, reefing_percentage)
+    geometry = calculate_mast_geometry(params, reefing_percentage, ce_level_mm)
 
     # Wind force
     wind_force = calculate_wind_force(wind_speed_knots, geometry['sail_area_m2'], force_coefficient)

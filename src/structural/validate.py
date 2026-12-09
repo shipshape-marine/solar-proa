@@ -42,7 +42,8 @@ def run_validation(params: Dict[str, Any],
                    min_safety_factor: float = 2.0,
                    wind_speed_knots: Optional[float] = None,
                    reefing_percentage: float = 0.0,
-                   sail_angle_deg: float = DESIGN_SAIL_ANGLE_DEG) -> Dict[str, Any]:
+                   sail_angle_deg: float = DESIGN_SAIL_ANGLE_DEG,
+                   cfd_loads: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """
     Run all static validation tests.
 
@@ -59,12 +60,26 @@ def run_validation(params: Dict[str, Any],
             test and the capsize check
         sail_angle_deg: Sail tilt applied to both the mast test and the
             capsize check, in place of the configuration's own sail_angle_*
+        cfd_loads: Sail loads from the two-sail CFD (cfd_loads.load_cfd_loads)
+            in place of ISO's N=1.2 at the sail centroid: the mast takes the
+            harder-loaded sail's force coefficient at its centre of pressure,
+            the capsize check the whole boat's heeling moment. Full sail
+            only, and sail_angle_deg should be the CFD run's.
 
     Returns:
         Combined validation results
     """
     # Both rigs at the design tilt, for the sail-load checks only
     sail_params = dict(params, sail_angle_biru=sail_angle_deg, sail_angle_kuning=sail_angle_deg)
+
+    mast_loads, capsize_loads = {}, {}
+    if cfd_loads is not None:
+        if reefing_percentage:
+            raise ValueError('CFD loads are full sail; reefing_percentage must be 0 with them')
+        mast_loads = {'force_coefficient': cfd_loads['mast_force_coefficient'],
+                      'ce_level_mm': cfd_loads['mast_ce_level_mm']}
+        capsize_loads = {'heeling_force_coefficient': cfd_loads['heeling_force_coefficient'],
+                         'ce_height_m': cfd_loads['heeling_arm_m']}
 
     if wind_speed_knots is not None:
         wind_speed_source = 'override'
@@ -92,7 +107,7 @@ def run_validation(params: Dict[str, Any],
 
     # Test 4: Mast wind loading
     mast_result = validate_mast(sail_params, mass_data, wind_speed_knots, min_safety_factor,
-                                 reefing_percentage)
+                                 reefing_percentage, **mast_loads)
     tests.append(mast_result)
 
     # Test 5: Diagonal braces under lateral loading
@@ -128,7 +143,8 @@ def run_validation(params: Dict[str, Any],
     # Test 11: Ama lift wind speed / capsize margin (requires GZ data) - hard cutoff
     if gz_data is not None:
         ama_lift_result = calculate_ama_lift_windspeed(sail_params, gz_data, wind_speed_knots,
-                                                         min_safety_factor, reefing_percentage)
+                                                         min_safety_factor, reefing_percentage,
+                                                         **capsize_loads)
         tests.append(ama_lift_result)
 
     # Test 12: ISO 12215-3 aluminium alloy family + documentation traceability
@@ -158,5 +174,6 @@ def run_validation(params: Dict[str, Any],
         'wind_speed_knots': wind_speed_knots,
         'wind_speed_source': wind_speed_source,
         'sail_angle_deg': sail_angle_deg,
+        'cfd_loads': cfd_loads,
         'tests': tests,
     }

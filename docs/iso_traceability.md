@@ -53,12 +53,12 @@ forced onto the proa geometry.
 | 1 | Suspended ama (aka bending) | **3.27** | GLC5 (ISO 12215-7 §12.10) dynamic longitudinal-shock case on the same aka: **SF = 1.35** vs. ISO's own design stress | ⚠️ See below — different load case, much tighter margin |
 | 2 | Aka point load (crew standing) | 5.74 | Not separately re-derived (static, non-ISO-specific load case) | — |
 | 3 | One end supported (spine bending) | 16.50 | Not separately re-derived | — |
-| 4 | **Mast wind loading (25 kn, full sail)** | ~~6.18~~ ~~3.09~~ ~~2.06~~ **1.60** | ISO 12215-10:2020 Table 5 formula itself; CE height re-derived from CAD rig geometry, now including sail tilt | ⚠️ Fails 2.0, but the load case is deliberately harsher than the boat can carry — see below |
+| 4 | **Mast wind loading (25 kn, full sail)** | ~~6.18~~ ~~3.09~~ ~~2.06~~ ~~1.60~~ **1.46** | ISO 12215-10:2020 Table 5 formula itself; CE height re-derived from CAD rig geometry, now including sail tilt and taken at the sail centroid | ⚠️ Fails 2.0, but the load case is deliberately harsher than the boat can carry — see below |
 | 5 | Diagonal braces (lateral) | 33.60 | Reviewed against ISO 12215-7 Table 12 aluminium design stress convention | ✅ Confirmed genuine margin, not a modeling artifact — see below |
 | 6–8 | Wave slam (vertical/frontal/sideways) | 4.46 / 5.23 / 4.46 | ISO 12215-7 §9.4 float bottom pressure: **0.33×** the ad hoc model's dynamic pressure | ℹ️ Ad hoc model is more conservative — see below |
 | 9 | Lifting sling | 6.16 | Not an ISO-covered load case (crane/rigging, not a small-craft design load) | — |
 | 10 | Gunwale loads | 12.24 | Not separately re-derived | — |
-| 11 | Ama lift wind speed | ~~22 kn~~ ~~17.9 kn~~ 16.0 kn | CE height re-derived from CAD rig geometry, now including sail tilt (see §1 follow-up); ISO 12217-2 Annex G gives a lower figure — see §7 | ⚠️ See §7 |
+| 11 | Ama lift wind speed | ~~22 kn~~ ~~17.9 kn~~ ~~16.0 kn~~ 15.2 kn | CE height re-derived from CAD rig geometry, now including sail tilt and taken at the sail centroid (see §1 follow-up); ISO 12217-2 Annex G gives a lower figure — see §7 | ⚠️ See §7 |
 | — | **Aka-to-vaka joint** | *(not previously checked at all)* | ISO 12215-6 good practice + first-pass weld sizing: passes a web-area rule of thumb | ⚠️ Real gap confirmed — see below |
 | — | **Aluminium alloy spec** | *(not finalized)* | ISO 12215-3 §4.7: extruded-profile family (6000-series) is the correct choice | ⚠️ Documentation gap confirmed — see below |
 
@@ -108,17 +108,29 @@ configuration's own angle. At 25 kn and full sail, the mast safety factor drops
 **2.06 → 1.60, now failing the 2.0 minimum**, the capsize safety factor drops
 0.51 → 0.41, and the ama-lift wind speed drops 17.9 kn → 16.0 kn.
 
+The CE was then moved from 40% of the sail height above the boom to the sail's
+centroid, at 50%, or 0.5 × sail height × cos(sail_angle) below the pivot. The 40%
+figure dated from the first version of the capsize check and had no recorded source.
+ISO 12217-2 Annex G (G.1.3) takes each sail's force at its centroid, and the two-sail
+CFD in `src/sail_cfd` puts the centre of pressure within 0.1 m of the centroid at
+sail angles from 0° to −45°. For RP2 at full sail the CE is now 4.35 m above the
+heeling axis at 0°, 4.72 m at −30° and 5.15 m at −45°. At 25 kn and full sail, with
+both versions run on the same current artifacts, the mast safety factor drops
+**1.60 → 1.46** at −45°, the capsize safety factor drops 0.40 → 0.37, and the
+ama-lift wind speed drops 15.8 kn → 15.2 kn. The mast case now also fails at 0°
+(1.77) and −30° (1.61).
+
 **The 25 kn full-sail mast case is deliberately harsh.** It is a project design
 case, not an ISO-prescribed wind speed, and it is kept as a simple, conservative
 strength check. It is not a load the boat can actually carry: full sail overpowers
-RP2's maximum righting moment at about 16 kn with the wind from the ama side (14.0
-kN·m) and about 19.5 kn from the vaka side (20.8 kN·m), so the sails are reefed or
+RP2's maximum righting moment at about 15 kn with the wind from the ama side (13.8
+kN·m) and about 18.7 kn from the vaka side (20.8 kN·m), so the sails are reefed or
 eased, or the boat capsizes, before the mast sees the 25 kn load. Because the
 partner bending moment is capped at roughly the maximum righting moment, the mast
 keeps a safety factor of about 2.6 or more (static) under any load RP2 can stand up
-to; it is 3.89 at the 16 kn ama-lift point. 25 kn does sit within Design Category
+to; it is 3.95 at the 15.2 kn ama-lift point. 25 kn does sit within Design Category
 C's steady wind (Beaufort 6, ISO 12217-2 §9.2.3), where it applies to a reefed
-sail: at an 88% reef the mast safety factor is 8.97. ISO 12217-2 §7.5 b) treats rig
+sail: at an 88% reef the mast safety factor is 8.90. ISO 12217-2 §7.5 b) treats rig
 strength as one limit on the safe full-sail wind speed, alongside stability (see §7).
 
 ---
@@ -297,7 +309,6 @@ governs for an asymmetric hull.
 on a sign at the helm (Figure 9) and in the owner's manual. Annex G is the method
 for calculating it, and it is the standard's counterpart to
 `capsize_analysis.py`. It differs in several ways:
-- it uses each sail's centroid height, not 40% up from the boom;
 - heights are measured from the centre of the underwater hull profile, not the
   waterline;
 - it includes hull, mast and spar windage;
@@ -306,7 +317,7 @@ for calculating it, and it is the standard's counterpart to
 - it uses the minimum operating condition mass.
 
 A rough sails-only estimate gives about **12 kn** (ama side, −45° tilt), against the
-capsize check's 16 kn. That estimate assumes the underwater profile centre sits
+capsize check's 15 kn. That estimate assumes the underwater profile centre sits
 0.3 m below the waterline; including windage and the lighter mass would lower it
 further. Below 16 kn, §7.11.2 c) classes a catamaran as susceptible to inversion in
 every category. That requires the capsize warning sign (Figure 10) and, if the boat
@@ -339,7 +350,7 @@ alongside the reefing table, not as a stand-alone 25 kn pass/fail (see §1).
    ISO 12217-2 Clause 7 assessment, which needs GZ curves in the minimum operating
    condition.
 6. **Safe wind speed (ISO 12217-2 Annex G)** — not yet calculated. A rough estimate
-   (about 12 kn at full sail) is below the 16 kn in-house capsize figure and would
+   (about 12 kn at full sail) is below the 15 kn in-house capsize figure and would
    make RP2 susceptible to inversion in every category (§7.11.2 c)).
 7. **Other local loads (ISO 12215-6 §10)** — docking, grounding, towing, anchoring,
    berthing/mooring and road transport loads "shall be considered". Only lifting is

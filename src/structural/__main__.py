@@ -14,6 +14,7 @@ import sys
 from typing import Dict, Any
 
 from .validate import run_validation, DESIGN_SAIL_ANGLE_DEG
+from .cfd_loads import load_cfd_loads
 
 
 def print_aka_report(result: Dict[str, Any]) -> None:
@@ -396,8 +397,9 @@ def print_ama_lift_report(result: Dict[str, Any]) -> None:
     print(f"\nSail geometry:")
     print(f"  Sail area: {sail['sail_area_m2']:.1f} m² x {sail['num_sails']} sails = {sail['total_sail_area_m2']:.1f} m² total"
           f" ({sail['reefing_percentage']:.0f}% reefed from {sail['sail_area_m2_before_reefing']:.1f} m²/sail)")
-    print(f"  CE height: {sail['ce_height_m']:.2f} m above heeling axis"
-          f" (sail angle {sail['sail_angle_deg']:.0f} deg)")
+    print(f"  CE height: {sail['ce_height_m']:.2f} m above "
+          + ('the sea (CFD heeling arm)' if sail.get('ce_source') == 'override' else 'heeling axis')
+          + f" (sail angle {sail['sail_angle_deg']:.0f} deg)")
 
     print(f"\nStability (from GZ curve, negative heel):")
     print(f"  Max righting moment: {stab['max_righting_moment_nm']:.0f} N·m"
@@ -447,6 +449,16 @@ def print_validation_report(results: Dict[str, Any]) -> None:
     }[results['wind_speed_source']]
     print(f"Wind speed: {results['wind_speed_knots']:.0f} knots ({source_desc})")
     print(f"Sail angle: {results['sail_angle_deg']:.0f} deg (mast/capsize tests)")
+    cfd = results.get('cfd_loads')
+    if cfd:
+        print(f"Sail loads: two-sail CFD, AWA {cfd['apparent_wind_angle_deg']:g} deg, trim fore "
+              f"{cfd['fore_rotation_deg']:g} / aft {cfd['aft_rotation_deg']:g} deg, {cfd['mesh']} "
+              f"mesh, {cfd['wind']}")
+        print(f"  mast: {cfd['mast_sail']} sail, force coefficient "
+              f"{cfd['mast_force_coefficient']:.2f} at {cfd['mast_ce_level_mm']/1000:.2f} m (CAD)")
+        print(f"  capsize: {' + '.join(cfd['parts'])}, heeling coefficient "
+              f"{cfd['heeling_force_coefficient']:.2f} at {cfd['heeling_arm_m']:.2f} m above "
+              f"the sea (moment coefficient {cfd['heeling_moment_coefficient_m']:.2f} m)")
 
     # Print individual test reports
     for test in results['tests']:
@@ -567,6 +579,10 @@ def main():
                         help='Sail tilt in degrees for mast/capsize tests, overriding the '
                              f"configuration's sail_angle_* (default: {DESIGN_SAIL_ANGLE_DEG:.0f}, "
                              'the most-tilted sailing preset; 0 = vertical)')
+    parser.add_argument('--cfd-loads', metavar='REPORT',
+                        help='Two-sail CFD report (python -m src.sail_cfd pair --output) whose '
+                             "best-drive trim replaces ISO's N=1.2 at the sail centroid in the "
+                             "mast and capsize tests; sets the sail angle to the run's")
     parser.add_argument('--quiet', action='store_true',
                         help='Suppress human-readable output')
 
@@ -585,9 +601,15 @@ def main():
         with open(args.gz, 'r') as f:
             gz_data = json.load(f)
 
+    cfd_loads = None
+    sail_angle = args.sail_angle
+    if args.cfd_loads:
+        cfd_loads = load_cfd_loads(args.cfd_loads, params)
+        sail_angle = cfd_loads['sail_angle_deg']
+
     # Run validation
     results = run_validation(params, mass_data, gz_data, args.min_safety_factor, args.wind_speed,
-                              args.reefing_percentage, args.sail_angle)
+                              args.reefing_percentage, sail_angle, cfd_loads)
 
     # Write output
     with open(args.output, 'w') as f:

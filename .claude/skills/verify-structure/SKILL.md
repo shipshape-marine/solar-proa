@@ -135,9 +135,19 @@ stowed rig. Pass the chosen config's own `sail_angle_*` only if the user
 asks about that specific trim (0 = vertical sail, the pre-2026-10 behaviour).
 Report the output's `sail_angle_deg`.
 
+`--cfd-loads <report>.json` swaps ISO's N=1.2 at the sail centroid for the
+two-sail CFD's loads (`src/structural/cfd_loads.py`): a report from
+`python -m src.sail_cfd pair --output`, whose best-drive trim gives the
+mast the harder-loaded sail's total force coefficient at its centre of
+pressure, and the capsize check the whole boat's heeling moment (sails,
+spars, hull) about the sea surface. It sets the sail angle to the run's and
+refuses reefing (the CFD is full sail). It holds for that run's apparent
+wind angle and trim only; report the AWA, trim, mesh and wind profile it
+prints, and run once without it for the ISO figure alongside.
+
 **Only `--parameters`, `--mass`, `--gz`, `--output`, `--wind-speed`,
-`--reefing-percentage`, `--sail-angle`, `--min-safety-factor` and `--quiet`
-actually exist on this CLI today.** `--suggest`, `--impact-velocity`, `--dynamic-factor`,
+`--reefing-percentage`, `--sail-angle`, `--min-safety-factor`, `--cfd-loads`
+and `--quiet` actually exist on this CLI today.** `--suggest`, `--impact-velocity`, `--dynamic-factor`,
 `--design-category`, `--crew-mass`, and `--wind-from-vaka-side` (referenced
 below and earlier in this file) were never implemented - they describe a
 planned CLI surface, not the current one. Don't pass them; argparse will

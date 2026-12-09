@@ -141,7 +141,8 @@ def heeling_axis_level_mm(params: Dict[str, Any]) -> float:
     Mast partner is roughly at deck level (matches
     mast_analysis.calculate_mast_geometry's fallback); for simplicity the
     waterline/heeling axis is assumed about 500mm below the partner. Also
-    used by src/sail_cfd as the sea-surface height under the sail.
+    src/sail_cfd's default sea-surface height under the sail
+    (geometry.cfd_waterline_mm; pair-setup --buoyancy overrides it there).
     """
     mast_partner_level_mm = params.get('aka_base_level', 1406)
     return mast_partner_level_mm - 500
@@ -183,7 +184,8 @@ def calculate_ama_lift_windspeed(params: Dict[str, Any],
                                   min_safety_factor: float = 2.0,
                                   reefing_percentage: float = 0.0,
                                   crew_righting_moment_bonus_nm: float = 0.0,
-                                  heeling_force_coefficient: float = ISO_SIDE_FORCE_COEFFICIENT
+                                  heeling_force_coefficient: float = ISO_SIDE_FORCE_COEFFICIENT,
+                                  ce_height_m: Optional[float] = None
                                   ) -> Dict[str, Any]:
     """
     Check ama-lift (capsize) margin at the given wind speed, wind from the
@@ -207,6 +209,10 @@ def calculate_ama_lift_windspeed(params: Dict[str, Any],
         heeling_force_coefficient: Athwartships force coefficient (default
             ISO's N=1.2, preserving prior behavior exactly). See
             calculate_wind_force.
+        ce_height_m: Heeling arm in place of the sail centroid above the
+            heeling axis. cfd_loads passes the CFD's whole-boat arm
+            (heeling moment over heeling force, about the sea surface) with
+            its heeling coefficient, so their product is the CFD moment.
 
     Returns:
         Analysis results with the capsize safety factor and critical wind speeds
@@ -223,7 +229,9 @@ def calculate_ama_lift_windspeed(params: Dict[str, Any],
     num_sails = 2  # Proa has two sails
 
     # Center of effort height (reefed)
-    ce_height_m = estimate_center_of_effort_height(params, reefing_percentage)
+    ce_source = 'override' if ce_height_m is not None else 'sail centroid'
+    if ce_height_m is None:
+        ce_height_m = estimate_center_of_effort_height(params, reefing_percentage)
 
     # Maximum righting moment from GZ curve (negative heel), plus any
     # (currently unmodeled) crew weight-shift bonus
@@ -288,6 +296,7 @@ def calculate_ama_lift_windspeed(params: Dict[str, Any],
             'num_sails': num_sails,
             'total_sail_area_m2': round(sail_area_m2 * num_sails, 2),
             'ce_height_m': round(ce_height_m, 2),
+            'ce_source': ce_source,
             'sail_angle_deg': calculate_sail_levels(params, reefing_percentage)['sail_angle_deg'],
         },
         'stability': {

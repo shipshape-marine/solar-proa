@@ -1,4 +1,11 @@
-"""Interactive sail-shadow model reconstructed from the supplied PDF code."""
+"""Interactive model reconstructed/adapted from prior Solar Proa work.
+
+Source: Loick Le Goff, Power Management System for a Wind- and Solar-Powered
+Boat, M.Sc. thesis, National University of Singapore, May 2025. This project
+received the prototype through supplied PDF code. It uses simplified geometry
+and is not a validated RP2 model. This attribution does not establish the
+original code's licence; confirm source permissions before wider reuse.
+"""
 
 import numpy as np
 import matplotlib.pyplot as plt

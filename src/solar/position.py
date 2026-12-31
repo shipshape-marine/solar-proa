@@ -6,14 +6,7 @@ from datetime import datetime
 import math
 
 def _calculate_fractional_year(timestamp:datetime) -> float:
-    """Return the fractional year in radians.
-
-        Args:
-            timestamp (datetime): _Target time and date_
-
-        Returns:
-            float: _Timestamp expressed as a fraction of the year_
-    """
+    """Return NOAA's fractional-year angle in radians for the supplied timestamp."""
 
     day_of_year = timestamp.timetuple().tm_yday
 
@@ -43,14 +36,9 @@ def _calculate_fractional_year(timestamp:datetime) -> float:
 
 
 def _calculate_equation_of_time(fractional_year: float) -> float:
-    """Return an estimation of the equiation of time correction in minutes
+    """Return the approximate equation-of-time correction in minutes.
 
-    Args:
-        fractional_year (float): _description_
-
-    Returns:
-        float: _description_
-    """
+    fractional_year is the annual phase angle in radians."""
     return 229.18 * (
         0.000075
         + 0.001868 * math.cos(fractional_year)
@@ -60,16 +48,10 @@ def _calculate_equation_of_time(fractional_year: float) -> float:
     )
 
 def _calculate_solar_declination(fractional_year: float) -> float:
-    """Return the solar declination angle in radians.\
-    
-    Uses the Spencer (1971) Fourier-series declination equation.
+    """Return the approximate solar declination in radians.
 
-    Args:
-        fractional_year (float): _description_
-
-    Returns:
-        float: _Solar declination angle (radians)_
-    """
+    fractional_year is in radians. The Fourier coefficients follow the
+    NOAA approximation used by this module."""
     return (
         0.006918
         - 0.399912 * math.cos(fractional_year)
@@ -83,16 +65,10 @@ def _calculate_solar_declination(fractional_year: float) -> float:
 
 
 def _calculate_solar_time_minutes(timestamp:datetime, longitude:float, eqtime:float) -> float:
-    """_Return the true solar time in minutes (from midnight)_
+    """Return local true solar time in minutes from civil time.
 
-    Args:
-        timestamp (datetime): _Target timestamp_
-        longitude (float): _Target longitude_
-        eqtime (float): _Equation of time in minutes_
-
-    Returns:
-        float: _True solar time in minutes_
-    """
+    timestamp must be timezone-aware; longitude is degrees east and eqtime
+    is the equation-of-time correction in minutes."""
     utc_offset = timestamp.utcoffset()
     if utc_offset is None:
         raise ValueError("timestamp must be timezone-aware")
@@ -107,31 +83,16 @@ def _calculate_solar_time_minutes(timestamp:datetime, longitude:float, eqtime:fl
 
 
 def _calculate_solar_hour_angle(solar_time: float) -> float:
-    """_Returns the solar hour angle in degrees_
-
-    Args:
-        solar_time (float): _Solar time in minutes_
-
-    Returns:
-        float: _Solar hour angle in degrees_
-    """
+    """Return the solar hour angle in degrees from solar time in minutes."""
 
     return solar_time / 4 - 180
 
 
 def _calculate_solar_zenith(hour_angle: float, latitude: float, solar_declination: float) -> float:
-    """Returns the solar zenith angle in degrees.\
+    """Return solar zenith in degrees.
 
-    Solar zenith angle is the angle between the sun's rays and the normal to the horizon at the target point.
-
-    Args:
-        hour_angle (float): _description_
-        latitude (float): _description_
-        solar_declination (float): _description_
-
-    Returns:
-        float: _description_
-    """
+    hour_angle, latitude and solar_declination are all supplied in radians.
+    Zenith is measured from the upward vertical: 90 degrees is the horizon."""
     zenith_radians = math.acos(
         math.sin(latitude) * math.sin(solar_declination)
         + math.cos(latitude) * math.cos(solar_declination) * math.cos(hour_angle)
@@ -141,18 +102,11 @@ def _calculate_solar_zenith(hour_angle: float, latitude: float, solar_declinatio
 
 
 def _calculate_solar_azimuth(hour_angle: float, latitude: float, solar_declination: float) -> float:
-    """Return the solar azimuth angle in degrees clockwise from true north.
+    """Return solar azimuth in degrees clockwise from true north.
 
-    Credit: United States Naval Observatory
-
-    Args:
-        hour_angle (float): _Solar hour angle (radians)_
-        latitude (float): _Target latitude (radians)_
-        solar_declination (float): _Solar declination angle (radians)_
-
-    Returns:
-        float: _Solar azimuth angle (degrees clockwise from true north)_
-    """
+    hour_angle, latitude and solar_declination are in radians. The horizontal
+    direction follows the US Naval Observatory relationship. At numerical
+    zenith, return north as a stable convention for undefined azimuth."""
     east_component = -math.cos(solar_declination) * math.sin(hour_angle)
     north_component = (
         math.cos(latitude) * math.sin(solar_declination)
@@ -176,18 +130,10 @@ def _calculate_sun_vector_enu(
     longitude_deg: float,
     timestamp: datetime,
 ) -> tuple[float, float, float]:
-    """Return the Sun unit vector in East-North-Up coordinates.
+    """Return the observer-to-Sun unit vector as (east, north, up).
 
-    The vector points from the observer towards the Sun.
-
-    Args:
-        latitude_deg (float): _Target latitude (degrees)_
-        longitude_deg (float): _Target longitude (degrees east)_
-        timestamp (datetime): _Timezone-aware target date and time_
-
-    Returns:
-        tuple[float, float, float]: _East, north, and up vector components_
-    """
+    latitude_deg and longitude_deg are degrees (longitude positive east);
+    timestamp is timezone-aware. Public input checks belong to get_sun_vector."""
     fractional_year = _calculate_fractional_year(timestamp)
     equation_of_time = _calculate_equation_of_time(fractional_year)
     solar_declination = _calculate_solar_declination(fractional_year)
@@ -230,23 +176,12 @@ def get_sun_vector(
     longitude_deg: float,
     timestamp: datetime,
 ) -> tuple[float, float, float]:
-    """Return the Sun unit vector in East-North-Up coordinates.
+    """Return the observer-to-Sun unit vector in East-North-Up coordinates.
 
-    The vector points from the observer towards the Sun.
-
-    Args:
-        latitude_deg (float): _Target latitude between -90 and 90 degrees_
-        longitude_deg (float): _Target longitude between -180 and 180 degrees_
-        timestamp (datetime): _Timezone-aware target date and time_
-
-    Raises:
-        ValueError: _If latitude is outside its valid range_
-        ValueError: _If longitude is outside its valid range_
-        ValueError: _If the timestamp is not timezone-aware_
-
-    Returns:
-        tuple[float, float, float]: _East, north, and up vector components_
-    """
+    latitude_deg must be between -90 and 90 degrees; longitude_deg between
+    -180 and 180 degrees. timestamp must be timezone-aware. Invalid ranges
+    or missing timezone information raise ValueError. Incoming sunlight
+    travels opposite this vector. Boat-frame rotation is the caller's job."""
     if not -90 <= latitude_deg <= 90:
         raise ValueError("latitude must be between -90 and 90 degrees")
 

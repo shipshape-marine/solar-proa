@@ -13,8 +13,8 @@
         "Provisional coefficient proxy for RP2 tanja-inspired sails",
         "Additional ORC drag contributions are omitted",
         "Not representative of the true RP2 sails, actual data analysis will be needed",
-        "Zero horizontal lift is assumed at 180 degrees AWA; the published ORC value is -0.11207. This is done to match the value at 0 degrees.",
-        "Area for consideration: Since the sails and the masts are symmetric, should the table also be adapted to be symmetric"
+        "At exactly 180 degrees absolute apparent-wind angle, the V1 adapter sets horizontal lift to zero (published ORC CL: -0.11207) and assumes drag-only sail force. This is a provisional modelling assumption.",
+        "Port/starboard reflection is handled by signed apparent-wind angle and mirrored force directions. No bow/stern symmetry of the coefficient table is assumed."
     ],
     "lift": [
         [0, 0.00000],
